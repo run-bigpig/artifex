@@ -1,6 +1,7 @@
 package service
 
 import (
+	"artifex/core/types"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -363,33 +364,10 @@ func (h *HistoryService) saveChatHistorySync(chatHistoryJSON string) error {
 		return fmt.Errorf("invalid chat history format: %w", err)
 	}
 
-	// ✅ 性能优化：提取图片数据并分离存储
 	for i := range messages {
-		if len(messages[i].Images) == 0 {
-			continue
+		if err := h.storeChatMessageImages(&messages[i]); err != nil {
+			return fmt.Errorf("failed to save image for message %s: %w", messages[i].ID, err)
 		}
-
-		refs := make([]string, 0, len(messages[i].Images))
-		for _, img := range messages[i].Images {
-			if img == "" {
-				refs = append(refs, "")
-				continue
-			}
-			if strings.HasPrefix(img, "/images/") {
-				refs = append(refs, strings.TrimPrefix(img, "/"))
-				continue
-			}
-			if strings.HasPrefix(img, "images/") {
-				refs = append(refs, img)
-				continue
-			}
-			ref, err := h.imageStorage.SaveImage(img)
-			if err != nil {
-				return fmt.Errorf("failed to save image for message %s: %w", messages[i].ID, err)
-			}
-			refs = append(refs, ref)
-		}
-		messages[i].Images = refs
 	}
 	history := ChatHistory{
 		Version:   "2.0", // 版本号升级，表示使用新格式
@@ -418,6 +396,40 @@ func (h *HistoryService) saveChatHistorySync(chatHistoryJSON string) error {
 	return nil
 }
 
+func (h *HistoryService) storeChatMessageImages(message *ChatRecord) error {
+	for i, src := range message.Images {
+		ref, err := h.chatImageRef(src)
+		if err != nil {
+			return err
+		}
+		message.Images[i] = ref
+	}
+	result := message.LayerResult
+	if result == nil {
+		return nil
+	}
+	ref, err := h.chatImageRef(result.Source)
+	if err != nil {
+		return err
+	}
+	result.Source = ref
+	for i, layer := range result.Layers {
+		ref, err := h.chatImageRef(layer.Src)
+		if err != nil {
+			return err
+		}
+		result.Layers[i].Src = ref
+	}
+	return nil
+}
+
+func (h *HistoryService) chatImageRef(src string) (string, error) {
+	if src == "" || strings.HasPrefix(src, "images/") || strings.HasPrefix(src, "/images/") {
+		return strings.TrimPrefix(src, "/"), nil
+	}
+	return h.imageStorage.SaveImage(src)
+}
+
 // saveCanvasHistorySync 同步保存画布历史（内部方法，在后台 goroutine 中调用）
 // ✅ 性能优化：图片分离存储 + JSON 压缩
 func (h *HistoryService) saveCanvasHistorySync(canvasHistoryJSON string) error {
@@ -425,10 +437,7 @@ func (h *HistoryService) saveCanvasHistorySync(canvasHistoryJSON string) error {
 	defer h.mu.Unlock()
 
 	// 解析画布数据
-	var canvasData struct {
-		Viewport ViewportRecord `json:"viewport"`
-		Images   []ImageRecord  `json:"images"`
-	}
+	var canvasData canvasHistoryScene
 	if err := json.Unmarshal([]byte(canvasHistoryJSON), &canvasData); err != nil {
 		return fmt.Errorf("invalid canvas history format: %w", err)
 	}
@@ -452,10 +461,9 @@ func (h *HistoryService) saveCanvasHistorySync(canvasHistoryJSON string) error {
 		canvasData.Images[i].Src = imageRef
 	}
 	history := CanvasHistory{
-		Version:   "2.0", // 版本号升级，表示使用新格式
-		UpdatedAt: time.Now().Unix(),
-		Viewport:  canvasData.Viewport,
-		Images:    canvasData.Images,
+		Version:            "2.0",
+		UpdatedAt:          time.Now().Unix(),
+		canvasHistoryScene: canvasData,
 	}
 
 	// ✅ 性能优化：使用紧凑 JSON 格式（不使用 MarshalIndent），减少序列化时间和文件大小
@@ -525,12 +533,20 @@ type ChatHistory struct {
 
 // ChatRecord 单条聊天记录
 type ChatRecord struct {
-	ID        string   `json:"id"`
-	Role      string   `json:"role"` // "user" 或 "model"
-	Type      string   `json:"type"` // "text", "system", "error"
-	Text      string   `json:"text"`
-	Images    []string `json:"images,omitempty"` // image refs (images/{hash}.{ext})
-	Timestamp int64    `json:"timestamp"`
+	LayerResult *ChatLayerResult `json:"layerResult,omitempty"`
+	Mode        string           `json:"mode,omitempty"`
+	LayerNames  []string         `json:"layerNames,omitempty"`
+	ID          string           `json:"id"`
+	Role        string           `json:"role"` // "user" 或 "model"
+	Type        string           `json:"type"` // "text", "system", "error"
+	Text        string           `json:"text"`
+	Images      []string         `json:"images,omitempty"` // image refs (images/{hash}.{ext})
+	Timestamp   int64            `json:"timestamp"`
+}
+
+type ChatLayerResult struct {
+	Source string             `json:"source"`
+	Layers []types.ImageLayer `json:"layers"`
 }
 
 // LoadChatHistory 加载聊天历史记录
@@ -609,10 +625,23 @@ func (h *HistoryService) ClearChatHistory() error {
 
 // CanvasHistory 画布历史记录数据结构
 type CanvasHistory struct {
-	Version   string         `json:"version"`
-	UpdatedAt int64          `json:"updatedAt"`
-	Viewport  ViewportRecord `json:"viewport"`
-	Images    []ImageRecord  `json:"images"`
+	Version   string `json:"version"`
+	UpdatedAt int64  `json:"updatedAt"`
+	canvasHistoryScene
+}
+
+type canvasHistoryScene struct {
+	Viewport     ViewportRecord      `json:"viewport"`
+	Images       []ImageRecord       `json:"images"`
+	LayerResults []CanvasLayerRecord `json:"layerResults"`
+}
+
+type CanvasLayerRecord struct {
+	ID     string             `json:"id"`
+	X      float64            `json:"x"`
+	Y      float64            `json:"y"`
+	Source string             `json:"source"`
+	Layers []types.ImageLayer `json:"layers"`
 }
 
 // ViewportRecord 视口记录
@@ -654,10 +683,7 @@ func (h *HistoryService) LoadCanvasHistory() (string, error) {
 		}
 	} else {
 		// 文件不存在，返回默认空记录
-		defaultData := struct {
-			Viewport ViewportRecord `json:"viewport"`
-			Images   []ImageRecord  `json:"images"`
-		}{
+		defaultData := canvasHistoryScene{
 			Viewport: ViewportRecord{X: 0, Y: 0, Zoom: 1.0},
 			Images:   []ImageRecord{},
 		}
@@ -686,15 +712,7 @@ func (h *HistoryService) LoadCanvasHistory() (string, error) {
 			history.Images[i].Src = ""
 		}
 	}
-	result := struct {
-		Viewport ViewportRecord `json:"viewport"`
-		Images   []ImageRecord  `json:"images"`
-	}{
-		Viewport: history.Viewport,
-		Images:   history.Images,
-	}
-
-	resultJSON, err := json.Marshal(result)
+	resultJSON, err := json.Marshal(history.canvasHistoryScene)
 	if err != nil {
 		return "", fmt.Errorf("failed to serialize canvas data: %w", err)
 	}
@@ -788,14 +806,10 @@ func (h *HistoryService) migrateOldFormat() error {
 			}
 
 			// 解析并保存为新格式（会自动提取图片）
-			var canvasData struct {
-				Viewport ViewportRecord `json:"viewport"`
-				Images   []ImageRecord  `json:"images"`
-			}
+			var canvasData canvasHistoryScene
 			var history CanvasHistory
 			if err := json.Unmarshal(data, &history); err == nil {
-				canvasData.Viewport = history.Viewport
-				canvasData.Images = history.Images
+				canvasData = history.canvasHistoryScene
 			} else if err := json.Unmarshal(data, &canvasData); err != nil {
 				return fmt.Errorf("failed to parse old canvas history: %w", err)
 			}
@@ -885,14 +899,10 @@ func (h *HistoryService) normalizeCanvasHistoryImages() error {
 		return fmt.Errorf("failed to read canvas history file: %w", err)
 	}
 
-	var canvasData struct {
-		Viewport ViewportRecord `json:"viewport"`
-		Images   []ImageRecord  `json:"images"`
-	}
+	var canvasData canvasHistoryScene
 	var history CanvasHistory
 	if err := json.Unmarshal(data, &history); err == nil {
-		canvasData.Viewport = history.Viewport
-		canvasData.Images = history.Images
+		canvasData = history.canvasHistoryScene
 	} else if err := json.Unmarshal(data, &canvasData); err != nil {
 		return nil
 	}

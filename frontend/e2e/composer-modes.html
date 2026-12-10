@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>对话模式手动切换回归</title>
+<div id="root"></div>
+<pre id="result">Running…</pre>
+<script type="module">
+  import '../index.tsx';
+
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lP2FegAAAABJRU5ErkJggg==';
+  const calls = [];
+  const splits = [];
+  let savedChat;
+  let finishGenerate;
+  let finishRewrite;
+  const layer = { name: '主体', src: png };
+  window.runtime = new Proxy({
+    EventsEmit: (event, data) => {
+      if (event === 'history:save-chat') savedChat = JSON.parse(data);
+    },
+  }, { get: (target, key) => target[key] ?? (() => () => {}) });
+  window.go = { core: { App: new Proxy({
+    LoadCanvasHistory: async () => JSON.stringify({ images: [
+      { id: 'source', src: png, prompt: '测试原图', x: 0, y: 0, width: 100, height: 100, zIndex: 1 },
+    ] }),
+    LoadChatHistory: async () => '[]',
+    LoadSettings: async () => JSON.stringify({ ai: {
+      defaultProviderId: 'ordinary',
+      providers: [
+        { id: 'ordinary', name: 'Ordinary', type: 'openai', enabled: true, imageModel: 'ordinary-model',
+          models: [
+            { modelId: 'ordinary-model', name: 'Ordinary Model', modality: 'image', enabled: true },
+            { modelId: 'openai-vision', name: 'OpenAI 视觉模型', modality: 'vision', enabled: true },
+          ] },
+        { id: 'gemini-a', name: 'Gemini A', type: 'gemini', enabled: true,
+          models: [
+            { modelId: 'shared', name: '生图条目', modality: 'image', enabled: true },
+            { modelId: 'shared', name: '分层 A', modality: 'layer', enabled: true },
+          ] },
+        { id: 'gemini-b', name: 'Gemini B', type: 'gemini', enabled: true, intentModel: 'vision-default',
+          models: [
+            { modelId: 'split-b', name: '分层 B', modality: 'layer', enabled: true },
+            { modelId: 'vision-default', name: '默认视觉模型', modality: 'vision', enabled: true },
+            { modelId: 'vision-picked', name: '分层视觉模型', modality: 'vision', enabled: true },
+          ] },
+      ],
+    } }),
+    StoreImage: async src => src,
+    GenerateImage: async () => { calls.push('generate'); return new Promise(resolve => { finishGenerate = resolve; }); },
+    EditMultiImages: async () => { calls.push('edit'); return png; },
+    RecognizeIntent: async () => { calls.push('intent'); return []; },
+    RewriteLayerInstructions: async input => {
+      calls.push(['rewrite', input.instructions, input.intentProvider, input.intentModel]);
+      if (!finishRewrite) return new Promise(resolve => { finishRewrite = resolve; });
+      return '保留透明边缘';
+    },
+    CancelAIRequest: async () => { calls.push('cancel'); },
+    DecomposeImage: async input => {
+      calls.push(['split', input.instructions, input.provider, input.model, input.imageSize, input.layerCount]);
+      return new Promise((resolve, reject) => splits.push({ resolve, reject }));
+    },
+  }, { get: (target, key) => target[key] ?? (async () => '{}') }) } };
+
+  const button = name => Array.from(document.querySelectorAll('button')).find(el =>
+    !el.closest('[hidden]') && (el.textContent.trim() === name || el.title === name));
+  const input = () => Array.from(document.querySelectorAll('textarea')).find(el => !el.closest('[hidden]'));
+  const wait = async check => {
+    for (let i = 0; i < 100; i++) {
+      if (check()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw Error('未满足断言 ' + check);
+  };
+  const fill = value => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input(), value);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const chatText = text => Array.from(document.querySelectorAll('p')).find(el =>
+    el.textContent === text && el.closest('[class~="group/message"]'));
+  const layerCard = () => document.querySelector('[aria-label="画布分层结果"]');
+  const layerImage = (color, x, width) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2;
+    canvas.height = 1;
+    const context = canvas.getContext('2d');
+    context.fillStyle = color;
+    context.fillRect(x, 0, width, 1);
+    return canvas.toDataURL();
+  };
+  const cardPosition = card => {
+    const transform = new DOMMatrix(card.style.transform);
+    return { x: transform.m41, y: transform.m42 };
+  };
+  const pointer = (target, type, clientX, clientY) => target.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX, clientY,
+  }));
+  const startCardDrag = card => {
+    const handle = card.querySelector('.canvas-layer-handle');
+    if (!handle) throw Error('分层结果缺少拖拽手柄');
+    card.setPointerCapture = () => {};
+    pointer(handle, 'pointerdown', 100, 100);
+    pointer(card, 'pointermove', 160, 135);
+  };
+  const chooseLayer = async name => {
+    const trigger = document.querySelector('button[aria-label^="选择分层模型，"]');
+    trigger.click();
+    const dialog = () => document.querySelector('[role="dialog"][aria-label="选择分层模型"]');
+    await wait(() => dialog());
+    if (dialog().textContent.includes('生图条目') || dialog().textContent.includes('Ordinary Model')) {
+      throw Error('分层选择器列出了普通生图模型');
+    }
+    await wait(() => button(name));
+    button(name).click();
+    await wait(() => trigger.textContent.trim() === name);
+  };
+  async function configureLayer() {
+    button('分层配置').click();
+    const dialog = () => document.querySelector('[role="dialog"][aria-label="分层配置"]');
+    await wait(dialog);
+    button('1K').click();
+    button('4').click();
+    dialog().querySelector('.model-dock__task').click();
+    const recognition = () => document.querySelector('[aria-label="Ordinary"] [title="openai-vision"]');
+    await wait(recognition);
+    recognition().click();
+    await wait(() => dialog()?.textContent.includes('Ordinary · OpenAI 视觉模型'));
+    button('分层配置').click();
+  }
+
+  async function verifyLayerHistory(message) {
+    const composite = message.querySelector('img[alt="分层合成图"]');
+    const context = document.createElement('canvas').getContext('2d');
+    context.drawImage(composite, 0, 0);
+    const rgba = context.getImageData(0, 0, 2, 1).data;
+    if (String(rgba) !== '255,0,0,255,0,0,255,255') throw Error('合成图未按透明度叠加图层');
+    window.dispatchEvent(new Event('beforeunload'));
+    await wait(() => savedChat?.some(msg => msg.mode === 'layers' && msg.text === '分层成功' &&
+      msg.images?.[0] === composite.src && msg.layerResult?.layers.map(layer => layer.name).join(',') === '背景,主体'));
+
+    if (message.querySelector('[title="作为参考"]')) throw Error('分层合成图不应有作为参考操作');
+    const add = Array.from(message.querySelectorAll('button')).find(el => el.textContent === '添加到画布');
+    if (!add || add.disabled) throw Error('分层结果缺少添加到画布操作');
+    const world = layerCard().parentElement.querySelector('.origin-top-left');
+    const imageCount = world.querySelectorAll('img').length;
+    const existing = layerCard();
+    add.click();
+    await wait(() => layerCard() === existing);
+    button('移除分层组件').click();
+    await wait(() => !layerCard());
+    add.click();
+    await wait(() => layerCard()?.querySelectorAll('.layer-row').length === 2);
+    if (world.querySelectorAll('img').length !== imageCount) throw Error('分层结果作为普通图片加入了画布');
+    if (document.querySelectorAll('[aria-label="画布分层结果"]').length !== 1) throw Error('已有卡片不应被重复添加');
+  }
+  async function verifyLayerActions(card) {
+    const row = Array.from(card.querySelectorAll('.layer-row-name')).find(el => el.textContent === '主体');
+    if (!row?.draggable) throw Error('图层列表应支持直接拖拽');
+
+    let copiedImage;
+    Object.defineProperty(navigator.clipboard, 'write', {
+      configurable: true,
+      value: async ([item]) => { copiedImage = await item.getType('image/png'); },
+    });
+    try {
+      row.click();
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }));
+      await wait(() => card.querySelector('[role="status"]')?.textContent === '已复制「主体」');
+      const copied = await createImageBitmap(copiedImage);
+      const context = document.createElement('canvas').getContext('2d');
+      context.drawImage(copied, 0, 0);
+      copied.close();
+      if (String(context.getImageData(0, 0, 2, 1).data) !== '0,0,0,0,0,0,255,255') {
+        throw Error('复制应保留单个图层的透明度');
+      }
+    } finally {
+      delete navigator.clipboard.write;
+    }
+
+    const canvas = card.parentElement;
+    const world = canvas.querySelector('.origin-top-left');
+    const rect = canvas.getBoundingClientRect();
+    const viewport = new DOMMatrix(world.style.transform);
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+    const clientX = Math.round(rect.left + rect.width * 0.7);
+    const clientY = Math.round(rect.top + rect.height * 0.7);
+    canvas.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+    const dropped = () => world.querySelector('img[alt="主体"]')?.closest('[draggable=true]');
+    await wait(dropped);
+    const item = dropped();
+    const position = new DOMMatrix(item.style.transform);
+    const centerX = (position.m41 + parseFloat(item.style.width) / 2) * viewport.a + viewport.e + rect.left;
+    const centerY = (position.m42 + parseFloat(item.style.height) / 2) * viewport.d + viewport.f + rect.top;
+    if (Math.abs(centerX - clientX) > 1 || Math.abs(centerY - clientY) > 1) {
+      throw Error(`图层应导入到 (${clientX}, ${clientY})，实际为 (${centerX}, ${centerY})`);
+    }
+  }
+  async function run() {
+    await wait(() => button('普通')?.getAttribute('aria-pressed') === 'true' && button('Ordinary Model'));
+    fill('请把人物分层');
+    button('发送请求').click();
+    await wait(() => finishGenerate);
+    if (!button('分层').disabled) throw Error('普通生图运行中不应能开始分层');
+    finishGenerate(png);
+    await wait(() => button('发送请求'));
+    await wait(() => chatText('生成完成')?.closest('[class~="group/message"]').querySelector('[title="作为参考"]'));
+    fill('普通草稿');
+    button('分层').click();
+    await wait(() => button('开始分层')?.disabled);
+    const image = document.querySelector('img[alt="测试原图"]').closest('[draggable=true]');
+    image.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await wait(() => button('抠图 / 提取'));
+    button('抠图 / 提取').click();
+    await wait(() => button('智能分层'));
+    button('智能分层').click();
+    await wait(() => document.querySelector('.layer-source img')?.naturalWidth > 0);
+    if (!button('开始分层').disabled) throw Error('没有选定服务商时应禁用分层提交');
+    await chooseLayer('分层 B');
+    await configureLayer();
+    await wait(() => button('开始分层') && !button('开始分层').disabled);
+    button('智能改写').click();
+    await wait(() => button('取消请求') && finishRewrite);
+    button('取消请求').click();
+    finishRewrite('过期的建议');
+    await wait(() => button('智能改写'));
+    button('智能改写').click();
+    await wait(() => button('应用改写'));
+    button('应用改写').click();
+    await wait(() => input().value === '保留透明边缘');
+    button('普通').click();
+    await wait(() => input().value === '普通草稿');
+    button('分层').click();
+    await wait(() => input().value === '保留透明边缘');
+    button('开始分层').click();
+    await wait(() => splits.length === 1 && chatText('正在分层'));
+    if (document.querySelector('[data-layer-card]')) throw Error('正在分层时画布不应出现待处理卡片');
+    const running = button('正在分层…');
+    if (!running?.disabled || running.getAttribute('aria-busy') !== 'true' || !input().disabled ||
+      !button('普通').disabled || !button('分层配置').disabled || !button('智能改写').disabled) {
+      throw Error('正在分层时应锁定输入区和其他请求入口');
+    }
+    document.querySelector('form[aria-label="分层"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    if (splits.length !== 1) throw Error('正在分层时不应重复提交');
+    button('取消分层').click();
+    await wait(() => chatText('分层已取消') && button('开始分层') && !button('开始分层').disabled);
+    splits[0].resolve([layer]);
+    button('开始分层').click();
+    await wait(() => splits.length === 2 && chatText('正在分层'));
+    splits[1].reject('分层测试失败');
+    await wait(() => chatText('分层失败：分层测试失败') && button('开始分层'));
+    if (document.querySelector('[data-layer-card]')) throw Error('取消或失败后画布不应出现分层组件');
+    button('开始分层').click();
+    await wait(() => splits.length === 3);
+    splits[2].resolve([
+      { name: '背景', src: layerImage('#ff0000', 0, 2) },
+      { name: '主体', src: layerImage('#0000ff', 1, 1) },
+    ]);
+    await wait(() => layerCard() && document.querySelector('img[alt="分层合成图"]')?.naturalWidth === 2);
+    const resultCard = layerCard();
+    const start = cardPosition(resultCard);
+    const hasMoved = () => cardPosition(resultCard).x === start.x + 60 && cardPosition(resultCard).y === start.y + 35;
+    startCardDrag(resultCard);
+    await wait(hasMoved);
+    pointer(resultCard, 'pointerup', 160, 135);
+    await wait(hasMoved);
+    const layerMessage = chatText('分层成功').closest('[class~="group/message"]');
+    await verifyLayerHistory(layerMessage);
+    await verifyLayerActions(layerCard());
+    if (button('检查分层')) throw Error('对话中仍有旧的分层结果入口');
+    button('原图').click();
+    await wait(() => document.querySelector('.canvas-layer-preview img[alt="分层原图"]'));
+    await wait(() => button('用此层继续编辑')).then(() => button('用此层继续编辑').click());
+    await wait(() => input()?.value === '普通草稿' && document.querySelector('img[alt="Attachment"]'));
+    button('发送请求').click();
+    await wait(() => calls.includes('edit'));
+    const rewrite = ['rewrite', '', 'ordinary', 'openai-vision'];
+    const split = ['split', '保留透明边缘', 'gemini-b', 'split-b', '1K', 4];
+    const expected = ['generate', rewrite, 'cancel', rewrite, split, 'cancel', split, split, 'edit'];
+    if (JSON.stringify(calls) !== JSON.stringify(expected)) throw Error(JSON.stringify(calls));
+    document.querySelector('#result').textContent = 'PASS';
+  }
+  run().catch(error => { document.querySelector('#result').textContent = 'FAIL ' + error; });
+</script>
+</html>

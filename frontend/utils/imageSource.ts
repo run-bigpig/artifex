@@ -48,7 +48,7 @@ export const normalizeImageSrc = (src: string): string => {
   return src;
 };
 
-const blobToDataUrl = (blob: Blob): Promise<string> =>
+export const blobToDataUrl = (blob: Blob): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);

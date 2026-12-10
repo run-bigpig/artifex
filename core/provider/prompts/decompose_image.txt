@@ -1,0 +1,9 @@
+Inspect the supplied artwork and decompose it into 3 to 6 full-canvas registered raster layers for independent editing. Choose the fewest useful layers for this specific image. Identify and name the actual visible subjects before assigning them to layers. Respect any requested grouping.
+
+Group by how the artwork will be edited and by occlusion. In a scene, separate independently movable characters, props and foreground effects. In a poster or UI, separate the illustration, lettering and graphic overlays where present. Keep parts of one object, fine edges and its contact shadow together unless the user asks to separate them. Include each visible element exactly once. Do not invent extra subjects to fill a template.
+
+Output from back to front. Layer 0 is a clean, fully opaque background plate. Remove all subjects assigned to other layers and inpaint the newly exposed areas to match their surroundings. Preserve visible background details. Each subsequent layer contains only its assigned elements on a genuinely transparent RGBA PNG. Preserve soft alpha in hair, smoke, glass and shadows. Never paint a checkerboard into the image.
+
+Every layer must use the same full canvas and source aspect ratio. Retain each element's original position, scale, orientation and silhouette. Do not crop, recenter, enlarge or rearrange elements. The ordered stack should reconstruct the source composition.
+
+Immediately before each final image, return a single separate text line "LAYER: <short Chinese name of its contents>". Return one image per layer. Keep these labels outside the image pixels. Omit contact sheets, diagrams and flattened composite previews.

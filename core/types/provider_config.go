@@ -39,8 +39,12 @@ func (p ProviderConfig) AdapterSettings() AISettings {
 // Reading migrates in memory only. An explicitly empty catalog remains empty.
 // Stable legacy IDs also preserve previously saved per-request choices.
 func NormalizeAISettings(s AISettings) AISettings {
+	normalized := AISettings{
+		Providers: s.Providers, DefaultProviderID: s.DefaultProviderID,
+	}
 	if s.Providers != nil {
-		return AISettings{Providers: s.Providers, DefaultProviderID: s.DefaultProviderID}
+		normalized.Providers = migrateLayerModel(normalized, s)
+		return normalized
 	}
 	old := NormalizeGeminiSettings(NormalizeOpenAISettings(s))
 	providers := []ProviderConfig{
@@ -51,7 +55,72 @@ func NormalizeAISettings(s AISettings) AISettings {
 	if defaultID != "openai" && defaultID != "gemini" {
 		defaultID = "gemini"
 	}
-	return AISettings{Providers: providers, DefaultProviderID: defaultID}
+	normalized.Providers = providers
+	normalized.DefaultProviderID = defaultID
+	normalized.Providers = migrateLayerModel(normalized, s)
+	return normalized
+}
+
+func migrateLayerModel(settings, legacy AISettings) []ProviderConfig {
+	providerID := strings.TrimSpace(legacy.LayerProviderID)
+	modelID := strings.TrimSpace(legacy.LayerModel)
+	if providerID == "" && modelID == "" {
+		return settings.Providers
+	}
+	index := legacyLayerProviderIndex(settings, providerID)
+	if index < 0 {
+		return settings.Providers
+	}
+	explicitModel := modelID != ""
+	if !explicitModel {
+		modelID = GeminiNanoBanana3
+	}
+	model := ModelDefinition{ModelID: modelID, Modality: "layer"}
+	foundImage := false
+	for _, entry := range settings.Providers[index].Models {
+		if entry.ModelID != modelID {
+			continue
+		}
+		if entry.Modality == "layer" {
+			return settings.Providers
+		}
+		if entry.Modality == "image" {
+			foundImage = true
+			model.Name, model.Enabled = entry.Name, entry.Enabled
+		}
+	}
+	if !foundImage && !explicitModel {
+		return settings.Providers
+	}
+	providers := append([]ProviderConfig(nil), settings.Providers...)
+	providers[index].Models = append([]ModelDefinition{model}, providers[index].Models...)
+	return providers
+}
+
+func legacyLayerProviderIndex(settings AISettings, providerID string) int {
+	single, count := -1, 0
+	for i, p := range settings.Providers {
+		if p.Type != "gemini" {
+			continue
+		}
+		if providerID != "" {
+			if p.ID == providerID {
+				return i
+			}
+			continue
+		}
+		if !p.Enabled {
+			continue
+		}
+		if p.ID == settings.DefaultProviderID {
+			return i
+		}
+		single, count = i, count+1
+	}
+	if count == 1 {
+		return single
+	}
+	return -1
 }
 
 var providerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
@@ -71,6 +140,11 @@ func ValidateProviderConfigs(s AISettings) error {
 		}
 		if err := ValidateModelDefinitions(p.Models); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
+		}
+		for _, model := range p.Models {
+			if model.Modality == "layer" && p.Type != "gemini" {
+				return fmt.Errorf("服务商 %s 不支持分层模型", p.Name)
+			}
 		}
 		if p.ImageCompression != nil && (*p.ImageCompression < 0 || *p.ImageCompression > 100) {
 			return fmt.Errorf("%s: 压缩质量必须为 0–100", p.Name)

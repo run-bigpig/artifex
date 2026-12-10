@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { CanvasImage, Viewport, CanvasActionType, Attachment, ModelSettings, ExpandedImage } from './types';
+import { CanvasImage, Viewport, CanvasActionType, Attachment, ModelSettings, ExpandedImage, ComposerMode, CanvasLayerResult, Point } from './types';
 import Canvas from './components/Canvas';
 import Sidebar from './components/Sidebar';
 import { SIDEBAR_WIDTH } from './utils/layout';
@@ -12,10 +12,14 @@ import { restartApplication } from './services/updateService';
 import { ChatMessage } from './types';
 import { serializationWorker } from './services/serializationWorker';
 import { ImageIndex, hasImagesChanged } from './utils/imageIndex';
-import { normalizeImageSrc } from './utils/imageSource';
+import { normalizeImageSrc, toImageRef } from './utils/imageSource';
 import { activityDetector } from './services/activityDetector';
 import SaveProgressOverlay from './components/SaveProgressOverlay';
 import { Quit } from './wailsjs/runtime/runtime';
+import type { types } from './wailsjs/go/models';
+import { CanvasLayerCard, CanvasLayerResultContent, layerCardWidth } from './components/CanvasLayerCard';
+import { useCanvasLayerTasks } from './hooks/useCanvasLayerTasks';
+import { Layers } from 'lucide-react';
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
@@ -35,6 +39,18 @@ const App: React.FC = () => {
   const [images, setImages] = useState<CanvasImage[]>([]);
   // Single selection only
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [composerMode, setComposerMode] = useState<ComposerMode>('normal');
+  const [layerSource, setLayerSource] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const layerTasks = useCanvasLayerTasks((id, update) => setMessages(prev => {
+    if (!prev.some(message => message.id === id)) return prev;
+    return prev.map(message => message.id === id ? { ...message, ...update } : message);
+  }));
+  const layerResults = layerTasks.results;
+  const shouldRestoreLegacyLayers = useRef(true);
+  const savedLayerResults = useRef(layerResults);
+  const layerResultsRef = useRef(layerResults);
+  layerResultsRef.current = layerResults;
 
   // Sidebar/Chat State Integration
   const [sidebarInputValue, setSidebarInputValue] = useState('');
@@ -73,6 +89,7 @@ const App: React.FC = () => {
   // 这解决了异步更新导致的 getCanvasCenter 获取旧值问题
   viewportRef.current = viewport;
   imagesRef.current = images;
+  messagesRef.current = messages;
 
   // 保存进度状态
   const [saveProgress, setSaveProgress] = useState({
@@ -318,10 +335,12 @@ const App: React.FC = () => {
 
   // Handle actions triggered from the Canvas (Floating Menu)
   const handleCanvasAction = (id: string, action: CanvasActionType) => {
+    if (layerTasks.isRunning && action !== 'delete') return;
     const affectedIds = selectedImageId === id ? [id] : [id];
 
     // Helper to setup edit mode
     const setupEdit = (promptText: string) => {
+      setComposerMode('normal');
       // 1. 首先清空参考图输入框的内容，然后添加新图片到参考图输入框
       const newAttachments: Attachment[] = [];
       affectedIds.forEach(affectedId => {
@@ -343,6 +362,14 @@ const App: React.FC = () => {
     };
 
     switch (action) {
+      case 'decompose': {
+        const source = imageIndex.get(id);
+        if (source) {
+          setLayerSource(source.src);
+          setComposerMode('layers');
+        }
+        break;
+      }
       case 'edit':
         setupEdit('');
         break;
@@ -384,6 +411,8 @@ const App: React.FC = () => {
 
   // 处理扩图生成完成
   const handleGenerateExpanded = async (imageId: string, expandedBase64: ExpandedImage) => {
+    if (layerTasks.isRunning) return;
+    setComposerMode('normal');
     // 1. 首先清空参考图输入框的内容
     setAttachments([]);
     try {
@@ -410,12 +439,13 @@ const App: React.FC = () => {
 
   /**
    * 导入图片到画布
-   * @param imageSrc 图片源（base64 或 imageRef）
+   * @param source 图片源（base64、imageRef 或分层结果）
    * @param dropX 可选的拖放 X 坐标（世界坐标）
    * @param dropY 可选的拖放 Y 坐标（世界坐标）
    */
-  const handleImportImage = async (imageSrc: string, dropX?: number, dropY?: number) => {
+  const handleImportImage = async (source: string | types.ImageLayer, dropX?: number, dropY?: number) => {
     try {
+      const imageSrc = typeof source === 'string' ? source : source.src;
       const imageRef = await storeImage(imageSrc);
       const { width, height } = await loadImageDimensions(imageRef);
 
@@ -464,7 +494,7 @@ const App: React.FC = () => {
         width: finalWidth,
         height: finalHeight,
         zIndex: getMaxZIndex() + 1, // ✅ 使用最大 z-index + 1，确保新图片在最顶层
-        prompt: '导入的图片'
+        prompt: typeof source === 'string' ? '导入的图片' : source.name
       };
 
       setImages(prev => [...prev, newImage]);
@@ -475,8 +505,10 @@ const App: React.FC = () => {
       requestAnimationFrame(() => {
         ensureImageVisible(newImage);
       });
+      return true;
     } catch (e) {
       console.error("[handleImportImage] 导入图片失败:", e);
+      return false;
     }
   };
 
@@ -614,6 +646,60 @@ const App: React.FC = () => {
   // Wrapper for sidebar to add to canvas without coords
   const handleAddToCanvas = (imageSrc: string) => handleImportImage(imageSrc);
 
+  const layerCardPosition = (src: string, index: number): Point => {
+    const { width, height } = getCanvasDimensions();
+    const view = viewportRef.current;
+    const ref = toImageRef(src);
+    const selected = selectedImageId ? imageIndex.get(selectedImageId) : undefined;
+    const image = selected && toImageRef(selected.src) === ref ? selected :
+      imagesRef.current.find(item => toImageRef(item.src) === ref);
+    const margin = 18;
+    const maxLeft = Math.max(margin, width - layerCardWidth - margin);
+    const sourceRight = image ? (image.x + image.width) * view.zoom + view.x : width / 2;
+    const sourceLeft = image ? image.x * view.zoom + view.x : width / 2;
+    const beside = width - sourceRight >= Math.min(sourceLeft, layerCardWidth + margin)
+      ? sourceRight + margin : sourceLeft - layerCardWidth - margin;
+    const stackOffset = (index % 5) * 24;
+    const maxTop = Math.max(72, height - 480);
+    const left = Math.min(maxLeft, Math.max(margin, beside + stackOffset));
+    const preferredTop = image ? image.y * view.zoom + view.y : 106;
+    const top = Math.max(72, Math.min(maxTop, preferredTop + stackOffset));
+    return { x: (left - view.x) / view.zoom, y: (top - view.y) / view.zoom };
+  };
+
+  const handleStartLayer = (input: types.LayerDecompositionRequest) => {
+    const position = layerCardPosition(input.image, layerResults.length);
+    return layerTasks.start(input, position);
+  };
+
+  const handleContinueLayer = (layer: types.ImageLayer) => {
+    if (layerTasks.isRunning) return;
+    setAttachments([{ id: generateId(), type: 'url', content: layer.src }]);
+    setComposerMode('normal');
+    requestAnimationFrame(() => document.getElementById('ordinary-chat-prompt')?.focus({ preventScroll: true }));
+  };
+
+  const lastLayerResult = layerResults.at(-1);
+  const locateLayerCard = (point: Point) => {
+    const { width } = getCanvasDimensions();
+    setViewport(view => ({
+      ...view,
+      x: (width - layerCardWidth) / 2 - point.x * view.zoom,
+      y: 78 - point.y * view.zoom,
+    }));
+  };
+
+  const handleRestoreLayer = (message: ChatMessage) => {
+    if (!message.layerResult) return;
+    const existing = layerResults.find(card => card.id === message.id);
+    if (existing) {
+      locateLayerCard(existing);
+      return;
+    }
+    const card = { id: message.id, ...message.layerResult, ...layerCardPosition(message.layerResult.source, layerResults.length) };
+    layerTasks.setResults(prev => prev.some(item => item.id === card.id) ? prev : [...prev, card]);
+  };
+
   // ✅ 修复：使用 useCallback 包装回调，避免 Sidebar 的 useEffect 重复执行
   // 处理聊天历史加载完成回调
   const handleChatHistoryLoaded = useCallback(() => {
@@ -643,7 +729,7 @@ const App: React.FC = () => {
 
     const loadHistory = async () => {
       try {
-        const { viewport: savedViewport, images: savedImages } = await loadCanvasHistory();
+        const { viewport: savedViewport, images: savedImages, layerResults: savedLayers } = await loadCanvasHistory();
         const finalViewport = savedViewport || { x: 0, y: 0, zoom: 1 };
         const finalImages = savedImages || [];
 
@@ -652,6 +738,11 @@ const App: React.FC = () => {
         }
         if (savedViewport) {
           setViewport(finalViewport);
+        }
+        if (savedLayers) {
+          shouldRestoreLegacyLayers.current = false;
+          savedLayerResults.current = savedLayers;
+          layerTasks.setResults(savedLayers);
         }
 
         // 更新数据快照（在状态更新后）
@@ -676,6 +767,30 @@ const App: React.FC = () => {
     loadHistory();
     // ✅ 空依赖数组，确保只在组件挂载时执行一次
   }, []);
+
+  useEffect(() => {
+    if (!loadProgress.canvasLoaded || !loadProgress.chatLoaded) return;
+    const savedCards = new Map<string, CanvasLayerResult>(layerResultsRef.current.map(card => [card.id, card]));
+    const withLayerResults = (messagesRef.current ?? []).map(message => {
+      const card = savedCards.get(message.id);
+      if (!card || message.role !== 'model' || message.mode !== 'layers' || message.layerResult) return message;
+      return { ...message, layerResult: { source: card.source, layers: card.layers } };
+    });
+    if (withLayerResults.some((message, index) => message !== messagesRef.current?.[index])) setMessages(withLayerResults);
+
+    if (shouldRestoreLegacyLayers.current) {
+      shouldRestoreLegacyLayers.current = false;
+      const migrated = withLayerResults.flatMap((message, index): CanvasLayerResult[] => {
+        const { images: refs, layerNames } = message;
+        if (!layerNames?.length || !refs?.[0] || refs.length !== layerNames.length + 1) return [];
+        return [{
+          id: message.id, source: refs[0], ...layerCardPosition(refs[0], index),
+          layers: layerNames.map((name, layerIndex) => ({ name, src: refs[layerIndex + 1] })),
+        }];
+      });
+      if (migrated.length) layerTasks.setResults(migrated);
+    }
+  }, [loadProgress.canvasLoaded, loadProgress.chatLoaded]);
 
   // 当两个历史都加载完成后，移除加载蒙版
   useEffect(() => {
@@ -743,12 +858,13 @@ const App: React.FC = () => {
     const currentData = { viewport, images };
 
     // 检查数据是否真正发生变化（使用优化的比较函数）
-    if (!hasCanvasDataChanged(prevData, currentData)) {
+    if (savedLayerResults.current === layerResults && !hasCanvasDataChanged(prevData, currentData)) {
       return;
     }
 
     // 数据发生变化，使用防抖保存（已在 historyService 中实现防抖）
-    saveCanvasHistory(viewport, images);
+    saveCanvasHistory(viewport, images, layerResults);
+    savedLayerResults.current = layerResults;
 
     // 更新数据快照
     // 注意：虽然比较时跳过了 src，但快照中仍需要保存 src 的引用
@@ -757,7 +873,7 @@ const App: React.FC = () => {
       viewport: { ...viewport },
       images: images.map(img => ({ ...img }))
     };
-  }, [viewport, images]);
+  }, [viewport, images, layerResults]);
 
   const runSaveFlow = (afterSave: () => Promise<void>): Promise<void> => {
     setSaveProgress({
@@ -772,7 +888,7 @@ const App: React.FC = () => {
           const savePromises: Promise<void>[] = [];
 
           savePromises.push(
-            saveCanvasHistorySync(viewportRef.current, imagesRef.current)
+            saveCanvasHistorySync(viewportRef.current, imagesRef.current, layerResultsRef.current)
               .then(() => {
                 setSaveProgress(prev => ({ ...prev, canvasSaved: true }));
               })
@@ -838,7 +954,7 @@ const App: React.FC = () => {
   useEffect(() => {
     const handleBeforeUnload = () => {
       // 立即保存画布历史，取消待执行的防抖保存
-      flushCanvasHistory(viewportRef.current, imagesRef.current);
+      flushCanvasHistory(viewportRef.current, imagesRef.current, layerResultsRef.current);
       if (messagesRef.current) {
         flushChatHistory(messagesRef.current);
       }
@@ -851,7 +967,7 @@ const App: React.FC = () => {
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       // 组件卸载时立即保存
-      flushCanvasHistory(viewportRef.current, imagesRef.current);
+      flushCanvasHistory(viewportRef.current, imagesRef.current, layerResultsRef.current);
       if (messagesRef.current) {
         flushChatHistory(messagesRef.current);
       }
@@ -900,6 +1016,14 @@ const App: React.FC = () => {
               onGenerate={handleGenerate}
               onEdit={handleEdit}
               onAddToCanvas={handleAddToCanvas}
+              onStartLayer={handleStartLayer}
+              onRestoreLayer={handleRestoreLayer}
+              onCancelLayer={layerTasks.cancel}
+              isLayerRunning={layerTasks.isRunning}
+              composerMode={composerMode}
+              setComposerMode={setComposerMode}
+              layerSource={layerSource}
+              setLayerSource={setLayerSource}
               isProcessing={isProcessing}
               inputValue={sidebarInputValue}
               setInputValue={setSidebarInputValue}
@@ -909,6 +1033,8 @@ const App: React.FC = () => {
               modelSettings={modelSettings}
               setModelSettings={setModelSettings}
               onChatHistoryLoaded={handleChatHistoryLoaded}
+              messages={messages}
+              setMessages={setMessages}
               messagesRef={messagesRef}
             />
           </div>
@@ -929,9 +1055,23 @@ const App: React.FC = () => {
               viewport={viewport}
               setViewport={setViewport}
               onAction={handleCanvasAction}
+              imageTasksBlocked={layerTasks.isRunning}
               onImportImage={handleImportImage}
               onGenerateExpanded={handleGenerateExpanded}
-            />
+            >
+              {layerResults.map(item => <React.Fragment key={item.id}>
+                <CanvasLayerCard item={item} viewport={viewport}
+                  onMove={position => layerTasks.move(item.id, position)}>
+                  <CanvasLayerResultContent item={item} onRemove={() => layerTasks.remove(item.id)}
+                    onAdd={handleImportImage} onContinue={handleContinueLayer} continueDisabled={layerTasks.isRunning} />
+                </CanvasLayerCard>
+              </React.Fragment>)}
+              {lastLayerResult && <button type="button" data-layer-card className="canvas-layer-locate"
+                onMouseDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
+                onClick={() => locateLayerCard(lastLayerResult)}>
+                <Layers size={15} />定位分层
+              </button>}
+            </Canvas>
           </div>
         </div>
       </div>

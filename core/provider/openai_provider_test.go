@@ -196,6 +196,48 @@ func TestSolIntentStructuredMultimodal(t *testing.T) {
 	}
 }
 
+func TestOpenAILayerRewriteUsesSelectedVisionModel(t *testing.T) {
+	source := "data:image/png;base64," + fixture(t, false)
+	const suggestion = "背景补绘，角色独立成层。"
+	p := testProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			t.Error(r.URL.Path)
+		}
+		var request struct {
+			Model, Instructions string
+			Store               *bool
+			Input               []struct {
+				Content []struct {
+					Type, Text string
+					ImageURL   string `json:"image_url"`
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		if request.Model != "custom-vision" || request.Instructions == "" || request.Store == nil || *request.Store {
+			t.Error("wrong model, system prompt or storage configuration")
+		}
+		if len(request.Input) != 1 || len(request.Input[0].Content) != 2 {
+			t.Error("missing image or draft")
+			return
+		}
+		if content := request.Input[0].Content; content[0].Text != "拆角色" || content[1].Type != "input_image" || content[1].ImageURL != source {
+			t.Error("wrong source image or draft")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}]}`, suggestion)
+	}, func(settings *types.AISettings) {
+		settings.OpenAIModels = append(settings.OpenAIModels, types.ModelDefinition{ModelID: "custom-vision", Modality: "vision", Enabled: true})
+	})
+	text, err := p.RewriteLayerInstructions(t.Context(), types.LayerDecompositionRequest{IntentModel: "custom-vision", Image: source, Instructions: "拆角色"})
+	if err != nil || text != suggestion {
+		t.Fatalf("expected %q, got %q: %v", suggestion, text, err)
+	}
+}
+
 func TestImageHTTPFailurePreserved(t *testing.T) {
 	p := testProvider(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

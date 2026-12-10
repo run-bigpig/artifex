@@ -3,14 +3,16 @@ import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { CanvasImage, Point, Viewport, CanvasActionType } from '../types';
 import { Trash2, Edit, Upload, Copy, Check, MousePointer2, Scissors, Sparkles, Maximize2 } from 'lucide-react';
 import { ExportImage } from '../wailsjs/go/core/App';
+import type { types } from '../wailsjs/go/models';
 import { v4 as uuidv4 } from 'uuid';
 import { ImageIndex } from '../utils/imageIndex'; 
 import { isDataUrl, isImageRef, normalizeImageSrc } from '../utils/imageSource';
 import {
-  getPngBlob,
+  copyImageToClipboard,
   createDragPreviewThumbnailSync,
   calculateZoomViewport,
 } from '../utils/canvasUtils';
+import { layerDragType, readDraggedLayer } from '../utils/layerImages';
 import useHistoryManager, { HistoryActionType } from '../hooks/useHistoryManager';
 import HistoryPanel from './HistoryPanel';
 import ExpandMode from './ExpandMode';
@@ -19,8 +21,10 @@ import ExpandMode from './ExpandMode';
  * 生成唯一 ID
  */
 const generateId = () => Math.random().toString(36).substr(2, 9);
+const isLayerCardTarget = (target: EventTarget | null) => target instanceof Element && target.closest('[data-layer-card]');
 
 interface CanvasProps {
+  children?: React.ReactNode;
   images: CanvasImage[];
   setImages: React.Dispatch<React.SetStateAction<CanvasImage[]>>;
   selectedImageId: string | null;
@@ -28,13 +32,15 @@ interface CanvasProps {
   viewport: Viewport;
   setViewport: React.Dispatch<React.SetStateAction<Viewport>>;
   onAction: (id: string, action: CanvasActionType) => void;
-  onImportImage: (imageSrc: string, x?: number, y?: number) => void;
+  imageTasksBlocked?: boolean;
+  onImportImage: (image: string | types.ImageLayer, x?: number, y?: number) => void;
   onGenerateExpanded?: (imageId: string, expandedImageDataUrl: ExpandedImage) => void;
 }
 
 type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br';
 
 const Canvas: React.FC<CanvasProps> = ({
+  children,
   images,
   setImages,
   selectedImageId,
@@ -42,6 +48,7 @@ const Canvas: React.FC<CanvasProps> = ({
   viewport,
   setViewport,
   onAction,
+  imageTasksBlocked = false,
   onImportImage,
   onGenerateExpanded
 }) => {
@@ -504,16 +511,7 @@ const Canvas: React.FC<CanvasProps> = ({
         return;
       }
 
-      // 更新系统剪贴板
-    try {
-        const blob = await getPngBlob(target.src);
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': blob })
-      ]);
-    } catch (err) {
-        console.warn('系统剪贴板写入失败:', err);
-        return;
-      }
+      await copyImageToClipboard(target.src);
 
       // 视觉反馈
       setCopiedId(target.id);
@@ -758,7 +756,7 @@ const Canvas: React.FC<CanvasProps> = ({
    */
   const handleWheel = useCallback((e: WheelEvent) => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || isLayerCardTarget(e.target)) return;
 
     e.preventDefault();
     
@@ -1520,6 +1518,7 @@ const Canvas: React.FC<CanvasProps> = ({
 
   const handleActionClick = (e: React.MouseEvent, id: string, action: CanvasActionType) => {
     e.stopPropagation();
+    if (imageTasksBlocked && action !== 'delete') return;
     
     // 处理扩图相关动作
     if (action === 'expand') {
@@ -1541,8 +1540,8 @@ const Canvas: React.FC<CanvasProps> = ({
     }
     
     onAction(id, action);
-    if (action.startsWith('extract')) {
-        setShowExtractMenu(false);
+    if (action.startsWith('extract') || action === 'decompose') {
+      setShowExtractMenu(false);
     }
   };
 
@@ -1581,6 +1580,12 @@ const Canvas: React.FC<CanvasProps> = ({
     }
     
     e.preventDefault();
+    if (e.dataTransfer.types.includes(layerDragType)) {
+      const canDrop = !isLayerCardTarget(e.target);
+      e.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
+      setIsDragOver(canDrop);
+      return;
+    }
     setIsDragOver(true);
   }, []);
   
@@ -1605,61 +1610,37 @@ const Canvas: React.FC<CanvasProps> = ({
    * 支持从文件系统拖拽图片到画布
    */
   const handleDrop = useCallback((e: React.DragEvent) => {
-    // 检查是否是从画布拖拽的图片（Alt键拖拽到侧边栏）
-    // 如果是从画布拖拽的图片，不应该触发文件上传功能
     const canvasImageId = e.dataTransfer.getData('application/canvas-image');
     const canvasImageSrc = e.dataTransfer.getData('text/plain');
-    
-    if (canvasImageId || isDataUrl(canvasImageSrc) || isImageRef(canvasImageSrc)) {
-      // 是从画布拖拽的图片，不触发文件上传，直接返回
-      setIsDragOver(false);
+    setIsDragOver(false);
+    if (canvasImageId || isDataUrl(canvasImageSrc) || isImageRef(canvasImageSrc)) return;
+    e.preventDefault();
+
+    const layerData = e.dataTransfer.getData(layerDragType);
+    const files = Array.from(e.dataTransfer.files as FileList);
+    if ((!layerData && !files.length) || !containerRef.current) return;
+    const { x, y } = screenToWorld(e.clientX, e.clientY);
+
+    if (layerData) {
+      const layer = readDraggedLayer(layerData);
+      if (layer && !isLayerCardTarget(e.target)) onImportImage(layer, x, y);
       return;
     }
-    
-    e.preventDefault();
-    setIsDragOver(false);
-    
-    // 只有真正的文件拖拽才处理上传
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      // 导入操作的历史记录由 useEffect 自动处理（检测图片数量增加）
-      
-      try {
-      const files = Array.from(e.dataTransfer.files);
-      const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) {
-          console.warn('无法获取容器位置信息');
-          return;
-        }
-        
-      const dropX = (e.clientX - rect.left - viewport.x) / viewport.zoom;
-      const dropY = (e.clientY - rect.top - viewport.y) / viewport.zoom;
-        
-      files.forEach((file: File) => {
-        if (file.type.startsWith('image/')) {
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-              try {
-            const base64 = ev.target?.result as string;
-                if (base64) {
-                  onImportImage(base64, dropX, dropY);
-                } else {
-                  console.warn('文件读取结果为空');
-                }
-              } catch (error) {
-                console.error('处理导入图片失败:', error);
-              }
-            };
-            reader.onerror = () => {
-              console.error('文件读取失败:', file.name);
-          };
-          reader.readAsDataURL(file);
-        }
-      });
-      } catch (error) {
-        console.error('处理文件拖拽失败:', error);
+
+    try {
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string' && reader.result) onImportImage(reader.result, x, y);
+        };
+        reader.onerror = () => console.error('文件读取失败:', file.name);
+        reader.readAsDataURL(file);
+      }
+    } catch (error) {
+      console.error('处理文件拖拽失败:', error);
     }
-    }
-  }, [viewport, onImportImage]);
+  }, [screenToWorld, onImportImage]);
 
   // Determine valid selection state for UI
   // primarySelectedId 用于显示操作菜单（多选时显示在第一个选中的图片上）
@@ -1882,6 +1863,7 @@ const Canvas: React.FC<CanvasProps> = ({
               >
                 <button 
                   onClick={(e) => handleActionClick(e, img.id, 'edit')}
+                  disabled={imageTasksBlocked}
                   className="p-1.5 hover:bg-blue-600 rounded text-slate-300 hover:text-white transition-colors"
                   title="编辑"
                 >
@@ -1892,13 +1874,14 @@ const Canvas: React.FC<CanvasProps> = ({
                 <div className="relative">
                   <button 
                     onClick={(e) => { e.stopPropagation(); setShowExtractMenu(!showExtractMenu); }}
+                    disabled={imageTasksBlocked}
                     className={`p-1.5 rounded transition-colors ${showExtractMenu ? 'bg-blue-600 text-white' : 'hover:bg-blue-600 text-slate-300 hover:text-white'}`}
                     title="抠图 / 提取"
                   >
                     <Scissors size={14} />
                   </button>
                   
-                  {showExtractMenu && (
+                  {showExtractMenu && !imageTasksBlocked && (
                     <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-32 bg-slate-800 border border-slate-700 shadow-xl rounded-lg overflow-hidden flex flex-col z-[60]">
                       <button 
                         onClick={(e) => handleActionClick(e, img.id, 'extract_subject')}
@@ -1918,12 +1901,20 @@ const Canvas: React.FC<CanvasProps> = ({
                       >
                         保留背景
                       </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleActionClick(e, img.id, 'decompose')}
+                        className="px-3 py-2 text-xs text-left text-slate-300 hover:bg-blue-600 hover:text-white transition-colors border-t border-slate-700"
+                      >
+                        智能分层
+                      </button>
                     </div>
                   )}
                 </div>
 
                 <button 
                   onClick={(e) => handleActionClick(e, img.id, 'enhance')}
+                  disabled={imageTasksBlocked}
                   className="p-1.5 hover:bg-blue-600 rounded text-slate-300 hover:text-white transition-colors"
                   title="变清晰"
                 >
@@ -1932,6 +1923,7 @@ const Canvas: React.FC<CanvasProps> = ({
 
                 <button 
                   onClick={(e) => handleActionClick(e, img.id, 'expand')}
+                  disabled={imageTasksBlocked}
                   className="p-1.5 hover:bg-blue-600 rounded text-slate-300 hover:text-white transition-colors"
                   title="扩图"
                 >
@@ -1969,6 +1961,8 @@ const Canvas: React.FC<CanvasProps> = ({
           </React.Fragment>
         );
       })}
+
+      {children}
 
       {/* ✅ 选中计数器 */}
       {selectedImageIds.size > 1 && (

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { AIProvider, AISettings, ModelDefinition } from "../types/settings";
 import { ModelSettings } from "../types";
+import { resolveLayerModelChoice } from "../utils/layerModels";
 import "./OperationModels.css";
 
 type Panel = "models" | "options" | "intent";
@@ -49,7 +50,9 @@ function ProviderMark({
   );
 }
 
-export default function OperationModels({
+type ModelChoice = Pick<ModelSettings, "provider" | "model" | "intentModel" | "imageToolModel"> & { intentProvider?: string };
+
+export default function OperationModels<T extends ModelChoice>({
   ai,
   value,
   onChange,
@@ -59,16 +62,18 @@ export default function OperationModels({
   onRecognize,
   canRecognize,
   recognizing,
+  modality = "image",
 }: {
   ai: AISettings;
-  value: ModelSettings;
-  onChange: (settings: ModelSettings) => void;
+  value: T;
+  onChange: (settings: T) => void;
   disabled: boolean;
-  configuration: React.ReactNode;
-  onUpload: () => void;
-  onRecognize: () => void;
-  canRecognize: boolean;
-  recognizing: boolean;
+  configuration?: React.ReactNode;
+  onUpload?: () => void;
+  onRecognize?: () => void;
+  canRecognize?: boolean;
+  recognizing?: boolean;
+  modality?: "image" | "layer";
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [query, setQuery] = useState("");
@@ -79,38 +84,44 @@ export default function OperationModels({
   const optionsTrigger = useRef<HTMLButtonElement>(null);
   const restoreTarget = useRef<"model" | "options">("model");
   const dialogId = useId();
-  const provider = value.provider || ai.defaultProviderId;
-  const connection = ai.providers.find((p) => p.id === provider);
+  const isLayer = modality === "layer";
+  const layerChoice = isLayer ? resolveLayerModelChoice(ai, value) : null;
+  const provider = value.provider || (isLayer ? layerChoice?.defaultConnection?.id : ai.defaultProviderId);
+  const connection = isLayer ? layerChoice?.connection : ai.providers.find((p) => p.id === provider);
   const adapter = connection?.type || "openai";
-  const providerName = connection?.name || "服务商不可用";
+  const providerName = connection?.name || (isLayer ? "未选择服务商" : "服务商不可用");
   const models = connection?.models || [];
   const defaultImage = connection?.imageModel || "";
   const defaultIntent = connection?.intentModel || "";
-  const defaultConnection = ai.providers.find(
+  const defaultConnection = isLayer ? layerChoice?.defaultConnection : ai.providers.find(
     (p) => p.id === ai.defaultProviderId,
   );
-  const globalDefaultModel = defaultConnection?.models.find(
+  const globalDefaultModel = isLayer ? layerChoice?.defaultModel : defaultConnection?.models?.find(
     (m) => m.modelId === defaultConnection.imageModel && m.modality === "image",
   );
-  const imageId = value.model || defaultImage;
+  const defaultModelId = isLayer ? globalDefaultModel?.modelId : defaultConnection?.imageModel;
+  const modelId = value.model || (isLayer ? layerChoice?.model?.modelId : defaultImage);
   const selected = models.find(
-    (m) => m.modelId === imageId && m.modality === "image",
+    (m) => m.modelId === modelId && m.modality === modality,
   );
-  const intent = models.find(
+  const intent = isLayer ? layerChoice?.intentModel : models.find(
     (m) =>
       m.modelId === (value.intentModel || defaultIntent) &&
       m.modality === "vision",
   );
   const followingDefault = !value.provider && !value.model;
   const primaryInvalid = !connection?.enabled || !selected?.enabled;
-  const secondaryInvalid = !intent?.enabled;
-  const customized = !!value.intentModel;
+  const secondaryInvalid = !intent?.enabled || (isLayer && !layerChoice?.intentConnection?.enabled);
+  const customized = !!(value.intentModel || value.intentProvider);
+  const pickerTitle = isLayer ? "选择分层模型" : "选择生成模型";
+  const optionsTitle = isLayer ? "分层配置" : "生成配置";
+  const unselected = isLayer ? "选择分层模型" : "选择生图模型";
   const title =
     panel === "models"
-      ? "选择生成模型"
+      ? pickerTitle
       : panel === "intent"
-        ? "选择识别模型"
-        : "生成配置";
+        ? isLayer ? "选择智能分层识别模型" : "选择识别模型"
+        : optionsTitle;
 
   const close = (restoreFocus = false) => {
     setPanel(null);
@@ -170,20 +181,21 @@ export default function OperationModels({
     }
   }, [disabled]);
 
-  const chooseImage = (nextProvider: string, model: ModelDefinition) => {
+  const chooseModel = (nextProvider: string, model: ModelDefinition) => {
     onChange({
       ...value,
       provider: nextProvider,
       model: model.modelId,
-      imageToolModel: "",
-      ...(nextProvider !== provider ? { intentModel: "" } : {}),
+      ...(!isLayer ? { imageToolModel: "" } : {}),
+      ...(!isLayer && nextProvider !== provider ? { intentModel: "" } : {}),
     });
     close(true);
   };
-  const chooseSecondary = (modelId: string) => {
+  const chooseSecondary = (modelId: string, providerId?: string) => {
     onChange({
       ...value,
       intentModel: modelId,
+      ...(isLayer ? { intentProvider: providerId } : {}),
     });
     setQuery("");
     setPanel("options");
@@ -192,12 +204,14 @@ export default function OperationModels({
     `${model.name} ${model.modelId}`
       .toLowerCase()
       .includes(query.trim().toLowerCase());
-  const groups = ai.providers.map((p) => ({
+  const groupedRecognition = isLayer && panel === "intent";
+  const groupedPicker = panel === "models" || groupedRecognition;
+  const groups = (groupedRecognition ? ai.providers : (layerChoice?.providers ?? ai.providers)).map((p) => ({
     key: p.id,
     connection: p,
     models: (p.models || []).filter(
       (m) =>
-        m.modality === "image" &&
+        m.modality === (groupedRecognition ? "vision" : modality) &&
         (matches(m) ||
           p.name.toLowerCase().includes(query.trim().toLowerCase())),
     ),
@@ -207,6 +221,15 @@ export default function OperationModels({
   );
   const defaultSecondary = defaultIntent;
   const secondaryChoice = value.intentModel;
+  const intentProviderName = layerChoice?.intentConnection?.name;
+  const intentLabel = intent && intentProviderName
+    ? `${intentProviderName} · ${modelName(intent)}`
+    : modelName(intent, "选择多模态模型");
+  const defaultIntentLabel = groupedRecognition && connection && defaultSecondary
+    ? `${connection.name} · ${defaultSecondary}`
+    : defaultSecondary || "未配置";
+  const groupProvider = groupedRecognition ? layerChoice?.intentConnection?.id : provider;
+  const groupModel = groupedRecognition ? intent?.modelId : modelId;
   const defaultModel = models.find(
     (m) => m.modelId === defaultSecondary && m.modality === "vision",
   );
@@ -264,15 +287,15 @@ export default function OperationModels({
           ref={modelTrigger}
           className={`model-dock__trigger${primaryInvalid ? " is-invalid" : ""}`}
           disabled={disabled}
-          aria-label={`选择生成模型，当前 ${providerName} ${selected ? modelName(selected) : "选择生图模型"}`}
+          aria-label={`${pickerTitle}，当前 ${providerName} ${selected ? modelName(selected) : unselected}`}
           aria-haspopup="dialog"
           aria-expanded={panel === "models"}
           aria-controls={panel ? dialogId : undefined}
-          title={`${providerName} · ${imageId || "未配置"}${followingDefault ? " · 跟随默认设置" : ""}`}
+          title={`${providerName} · ${modelId || "未配置"}${followingDefault ? " · 跟随默认设置" : ""}`}
           onClick={() => open("models", "model")}
         >
           <span className="model-dock__name-text">
-            {selected ? modelName(selected) : "选择生图模型"}
+            {selected ? modelName(selected) : unselected}
           </span>
           <ChevronDown
             size={13}
@@ -280,7 +303,7 @@ export default function OperationModels({
           />
         </button>
 
-        <button
+        {onUpload && <button
           type="button"
           disabled={disabled}
           className="model-dock__options-trigger model-dock__upload-trigger"
@@ -292,17 +315,17 @@ export default function OperationModels({
           }}
         >
           <Paperclip size={16} strokeWidth={1.6} />
-        </button>
+        </button>}
         <button
           type="button"
           ref={optionsTrigger}
           disabled={disabled}
           className={`model-dock__options-trigger${panel && panel !== "models" ? " is-active" : ""}`}
-          aria-label="生成配置"
+          aria-label={optionsTitle}
           aria-haspopup="dialog"
           aria-expanded={!!panel && panel !== "models"}
           aria-controls={panel ? dialogId : undefined}
-          title="生成配置：尺寸、分辨率与意图识别模型"
+          title={optionsTitle}
           onClick={() => open("options", "options")}
         >
           <SlidersHorizontal size={16} strokeWidth={1.6} />
@@ -344,22 +367,22 @@ export default function OperationModels({
             </div>
             <span className="model-dock__scope">仅本次会话</span>
           </div>
-          {(primaryInvalid || secondaryInvalid) && (
+          {(primaryInvalid || (secondaryInvalid && (!isLayer || panel !== "models"))) && (
             <p className="model-dock__warning" role="status">
               {primaryInvalid
-                ? "生成模型不可用，请重新选择。"
+                ? isLayer ? "请在服务商中启用分层模型，或重新选择。" : "生成模型不可用，请重新选择。"
                 : "识别模型不可用，请选择多模态模型。"}
             </p>
           )}
           {panel === "options" ? (
             <div className="model-dock__configuration">
-              <div className="composer-config__actions">
+              {onRecognize && <div className="composer-config__actions">
                 <button
                   type="button"
                   disabled={!canRecognize || recognizing}
                   onClick={() => {
                     close(true);
-                    onRecognize();
+                    onRecognize?.();
                   }}
                 >
                   {recognizing ? (
@@ -369,7 +392,7 @@ export default function OperationModels({
                   )}
                   {recognizing ? "识别中…" : "识别意图"}
                 </button>
-              </div>
+              </div>}
               {configuration}
               <div className="composer-config__section-label">任务模型</div>
               <button
@@ -382,15 +405,15 @@ export default function OperationModels({
                 </span>
                 <span className="model-dock__task-copy">
                   <span className="model-dock__task-title">
-                    意图识别
+                    {isLayer ? "智能分层识别模型" : "意图识别"}
                     <span className="model-dock__task-note">
-                      理解提示词与参考图
+                      {isLayer ? "用于分析源图和改写分层要求" : "理解提示词与参考图"}
                     </span>
                   </span>
                   <span
-                    className={`model-dock__task-model${!intent?.enabled ? " is-invalid" : ""}`}
+                    className={`model-dock__task-model${secondaryInvalid ? " is-invalid" : ""}`}
                   >
-                    {intent ? modelName(intent) : "选择多模态模型"}
+                    {intentLabel}
                   </span>
                 </span>
                 <ChevronRight size={14} />
@@ -431,8 +454,7 @@ export default function OperationModels({
                           ...value,
                           provider: undefined,
                           model: "",
-                          intentModel: "",
-                          imageToolModel: "",
+                          ...(!isLayer ? { intentModel: "", imageToolModel: "" } : {}),
                         });
                         close(true);
                       } else chooseSecondary("");
@@ -447,18 +469,18 @@ export default function OperationModels({
                       </span>
                       <span className="model-dock__item-meta">
                         {panel === "models"
-                          ? `${defaultConnection?.name || "未配置"} · ${defaultConnection?.imageModel || "请选择默认服务商"}`
-                          : defaultSecondary || "未配置"}
+                          ? `${defaultConnection?.name || "未配置"} · ${defaultModelId || (isLayer ? "请选择分层模型" : "请选择默认服务商")}`
+                          : defaultIntentLabel}
                       </span>
                     </span>
                     {(panel === "models"
                       ? followingDefault
-                      : !secondaryChoice) && (
+                      : !customized) && (
                       <Check size={14} className="model-dock__check" />
                     )}
                   </button>
                 )}
-                {panel === "models"
+                {groupedPicker
                   ? groups.map(
                       (group) =>
                         group.models.length > 0 && (
@@ -476,8 +498,7 @@ export default function OperationModels({
                             </div>
                             {group.models.map((model) => {
                               const active =
-                                provider === group.key &&
-                                imageId === model.modelId;
+                                groupProvider === group.key && groupModel === model.modelId;
                               return (
                                 <button
                                   type="button"
@@ -489,7 +510,7 @@ export default function OperationModels({
                                   }
                                   aria-pressed={active}
                                   title={model.modelId}
-                                  onClick={() => chooseImage(group.key, model)}
+                                  onClick={() => groupedRecognition ? chooseSecondary(model.modelId, group.key) : chooseModel(group.key, model)}
                                 >
                                   <ProviderMark
                                     provider={group.connection.type}
@@ -544,7 +565,7 @@ export default function OperationModels({
                         </button>
                       );
                     })}
-                {(panel === "models"
+                {(groupedPicker
                   ? groups.every((group) => !group.models.length)
                   : !secondaryModels.length) && (
                   <div className="model-dock__empty">

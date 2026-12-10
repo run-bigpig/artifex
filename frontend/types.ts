@@ -1,3 +1,5 @@
+import type { types } from './wailsjs/go/models';
+
 export interface CanvasImage {
   id: string;
   src: string; // data URL or image ref URL
@@ -18,14 +20,27 @@ export interface ChatMessage {
   type?: MessageType;
   text: string;
   images?: string[]; // data URLs or image ref URLs
+  mode?: 'layers';
+  layerNames?: string[]; // images 首张为源图，其余图层按从底到顶排列
+  layerResult?: LayerResult;
   timestamp: number;
 }
 
-export type CanvasActionType = 'edit' | 'delete' | 'extract_subject' | 'extract_mid' | 'extract_bg' | 'enhance' | 'expand' | 'generate_expanded';
+export type ComposerMode = 'normal' | 'layers';
+export type CanvasActionType = 'edit' | 'delete' | 'extract_subject' | 'extract_mid' | 'extract_bg' | 'decompose' | 'enhance' | 'expand' | 'generate_expanded';
 
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface LayerResult {
+  source: string;
+  layers: types.ImageLayer[];
+}
+
+export interface CanvasLayerResult extends LayerResult, Point {
+  id: string;
 }
 
 export interface Viewport {

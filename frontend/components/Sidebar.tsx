@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { ChatMessage, CanvasImage, Attachment, ModelSettings, AspectRatio, ImageSize, IntentOption, MessageType, ThinkingLevel, ImageOperationOptions } from '../types';
-import { Send, Bot, X, Paperclip, Edit2, Loader2, Trash2, Square as StopIcon } from 'lucide-react';
+import { ChatMessage, CanvasImage, Attachment, ModelSettings, AspectRatio, ImageSize, IntentOption, MessageType, ThinkingLevel, ImageOperationOptions, ComposerMode } from '../types';
+import { Send, Bot, Layers, X, Paperclip, Edit2, Loader2, Trash2, Square as StopIcon } from 'lucide-react';
+import { v4 as uuidv4 } from 'uuid';
+import type { types } from '../wailsjs/go/models';
 import {
   recognizeIntentCancellable,
   CancellableRequest,
@@ -12,6 +14,7 @@ import { storeImage } from '../services/imageService';
 import ConfirmDialog from './ConfirmDialog';
 import IntentOptionsPanel from './IntentOptionsPanel';
 import OperationModels from './OperationModels';
+import LayerComposer from './LayerComposer';
 import { SIDEBAR_WIDTH } from '../utils/layout';
 import { errorMessage } from '../utils/errorMessage';
 import { loadSettings } from '../services/settingsService';
@@ -24,6 +27,14 @@ interface SidebarProps {
   // onEdit takes image data URLs for AI requests
   onEdit: (prompt: string, base64Sources: string[]) => Promise<string>;
   onAddToCanvas: (imageSrc: string) => void;
+  onStartLayer: (input: types.LayerDecompositionRequest) => string | null;
+  onRestoreLayer: (message: ChatMessage) => void;
+  onCancelLayer: () => void;
+  isLayerRunning: boolean;
+  composerMode: ComposerMode;
+  setComposerMode: (mode: ComposerMode) => void;
+  layerSource: string | null;
+  setLayerSource: (source: string | null) => void;
   
   // State from App
   isProcessing: boolean;
@@ -46,14 +57,23 @@ interface SidebarProps {
   // Loading callback
   onChatHistoryLoaded?: () => void;
   
-  // 用于获取当前消息的 ref（用于关闭时保存）
-  messagesRef?: React.MutableRefObject<ChatMessage[] | null>;
+  messages: ChatMessage[];
+  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  messagesRef: React.RefObject<ChatMessage[] | null>;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
   onGenerate,
   onEdit,
   onAddToCanvas,
+  onStartLayer,
+  onRestoreLayer,
+  onCancelLayer,
+  isLayerRunning,
+  composerMode,
+  setComposerMode,
+  layerSource,
+  setLayerSource,
   isProcessing,
   inputValue,
   setInputValue,
@@ -63,6 +83,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   modelSettings,
   setModelSettings,
   onChatHistoryLoaded,
+  messages,
+  setMessages,
   messagesRef
 }) => {
   const [aiSettings, setAISettings] = useState<AISettings | null>(null);
@@ -86,8 +108,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const thinkingLevels: ThinkingLevel[] = ['low', 'high'];
   const operation = attachments[0]?.operation;
   const operationNames = { edit: '编辑', reference: '参考图', extract_subject: '透明抠图', extract_mid: '提取中景', extract_bg: '保留背景', enhance: '画质修复', expand: '蒙版扩图' };
-  // Chat State
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [layerInstructions, setLayerInstructions] = useState('');
   
   // 图片加载状态管理（用于骨架屏）
   const [loadedImages, setLoadedImages] = useState<Set<string>>(new Set());
@@ -103,6 +124,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const currentIntentRequestRef = useRef<CancellableRequest<IntentOption[]> | null>(null);
   const intentRequestVersionRef = useRef(0);
   const [isRequestActive, setIsRequestActive] = useState(false);
+  const [isPreparingRequest, setIsPreparingRequest] = useState(false);
   const currentLoadingIdRef = useRef<string | null>(null); // 当前加载消息的 ID
   
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -148,12 +170,13 @@ const Sidebar: React.FC<SidebarProps> = ({
   const sanitizeInterruptedMessages = (items: ChatMessage[]): { sanitized: ChatMessage[]; hasInterrupted: boolean } => {
     let hasInterrupted = false;
     const sanitized: ChatMessage[] = items.map((msg) => {
-      if (msg.id.startsWith('loading-') && msg.type === 'system') {
+      const layerRunning = msg.mode === 'layers';
+      if (msg.type === 'system' && (layerRunning || msg.id.startsWith('loading-'))) {
         hasInterrupted = true;
         return {
           ...msg,
           type: 'error' as MessageType,
-          text: '生成中断，请重试'
+          text: layerRunning ? '分层中断，请重试' : '生成中断，请重试',
         };
       }
       return msg;
@@ -258,6 +281,9 @@ const Sidebar: React.FC<SidebarProps> = ({
             msg.id !== prevMsg.id ||
             msg.role !== prevMsg.role ||
             msg.type !== prevMsg.type ||
+            msg.mode !== prevMsg.mode ||
+            msg.layerNames !== prevMsg.layerNames ||
+            msg.layerResult !== prevMsg.layerResult ||
             msg.text !== prevMsg.text ||
             msg.timestamp !== prevMsg.timestamp
           ) {
@@ -366,22 +392,10 @@ const Sidebar: React.FC<SidebarProps> = ({
     };
   }, []);
 
-  // ✅ 应用关闭时保存聊天历史记录（后备方案，用于异常退出）
-  // 使用传入的 messagesRef 或创建本地 ref
-  const localMessagesRef = useRef<ChatMessage[]>(messages);
-  const activeMessagesRef = messagesRef || localMessagesRef;
-  
-  useEffect(() => {
-    localMessagesRef.current = messages;
-    if (messagesRef) {
-      messagesRef.current = messages;
-    }
-  }, [messages, messagesRef]);
-
   useEffect(() => {
     const handleBeforeUnload = () => {
       // 立即保存聊天历史，取消待执行的防抖保存
-      const currentMessages = activeMessagesRef.current;
+      const currentMessages = messagesRef.current;
       if (currentMessages) {
         flushChatHistory(currentMessages);
       }
@@ -394,12 +408,12 @@ const Sidebar: React.FC<SidebarProps> = ({
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       // 组件卸载时立即保存
-      const currentMessages = activeMessagesRef.current;
+      const currentMessages = messagesRef.current;
       if (currentMessages) {
         flushChatHistory(currentMessages);
       }
     };
-  }, [activeMessagesRef]); // 依赖 activeMessagesRef
+  }, [messagesRef]);
 
   // Focus textarea when attached image changes (user clicked action)
   useEffect(() => {
@@ -680,7 +694,15 @@ const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const handleReusePrompt = (text: string, msgImages?: string[], operationOptions?: ImageOperationOptions) => {
+  const handleReusePrompt = ({ text, images: msgImages, mode, operationOptions }: ChatMessage) => {
+    if (isLayerRunning) return;
+    if (mode === 'layers') {
+      setLayerSource(msgImages?.[0] ?? null);
+      setComposerMode('layers');
+      setLayerInstructions(text);
+      return;
+    }
+    setComposerMode('normal');
     setInputValue(text);
     setIntentOptions([]);
     setIntentError('');
@@ -700,6 +722,19 @@ const Sidebar: React.FC<SidebarProps> = ({
     textareaRef.current?.focus();
   };
 
+  const submitLayer = (input: types.LayerDecompositionRequest) => {
+    if (isRequestActive || isPreparingRequest || isRecognizingIntent || isLayerRunning) return false;
+    const taskId = onStartLayer(input);
+    if (!taskId) return false;
+    const timestamp = Date.now();
+    setMessages(prev => [...prev,
+      { id: uuidv4(), role: 'user', type: 'text', text: input.instructions, mode: 'layers',
+        images: [toImageRef(input.image)], timestamp },
+      { id: taskId, role: 'model', type: 'system', text: '正在分层', mode: 'layers', timestamp },
+    ]);
+    return true;
+  };
+
   const closeIntentOptions = () => {
     intentRequestVersionRef.current += 1;
     currentIntentRequestRef.current?.abort();
@@ -710,7 +745,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleRecognizeIntent = async () => {
-    if ((!inputValue.trim() && resolvedAttachments.length === 0) || isRecognizingIntent || isRequestActive) return;
+    if ((!inputValue.trim() && resolvedAttachments.length === 0) || isRecognizingIntent || isRequestActive || isLayerRunning) return;
     currentIntentRequestRef.current?.abort();
     const requestVersion = intentRequestVersionRef.current + 1;
     intentRequestVersionRef.current = requestVersion;
@@ -825,6 +860,7 @@ const Sidebar: React.FC<SidebarProps> = ({
    */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLayerRunning || isPreparingRequest) return;
     
     // 防抖处理：清除之前的定时器
     if (submitDebounceRef.current) {
@@ -836,13 +872,13 @@ const Sidebar: React.FC<SidebarProps> = ({
       handleCancelRequest();
       return;
     }
+
+    if (isRequestActive || (!inputValue.trim() && resolvedAttachments.length === 0)) return;
+    setIsPreparingRequest(true);
     
     // 防抖：延迟 300ms 执行，防止快速多次点击
     submitDebounceRef.current = setTimeout(async () => {
-      if (!inputValue.trim() && resolvedAttachments.length === 0) return;
-      // 如果已有请求在进行中，不重复发起
-      if (isRequestActive) return;
-
+      submitDebounceRef.current = null;
       const currentInput = inputValue;
       const requestOptions: ImageOperationOptions = {
         provider: activeProvider, model: selectedModel?.modelId,
@@ -859,6 +895,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         console.error('Failed to resolve attachments:', error);
         addMessage('model', '附件读取失败，请重试', 'error');
         return;
+      } finally {
+        setIsPreparingRequest(false);
       }
       if (isOpenAI && currentBase64s.length > 16) {
         addMessage('model', '一次最多支持 16 张输入图片', 'error');
@@ -1059,7 +1097,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       
       <div className="relative h-full bg-slate-950 flex flex-col overflow-hidden border-r border-slate-800" style={{ width: SIDEBAR_WIDTH }}>
       {/* Main Content Wrapper */}
-      <div className="w-full h-full flex flex-col relative">
+      <div className="w-full h-full relative flex flex-col">
 
           {/* Chat History Header with Clear Button */}
           {messages.some(msg => msg.role === 'user') && (
@@ -1069,6 +1107,7 @@ const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <button
                 onClick={handleClearChatHistory}
+                disabled={isLayerRunning}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors group"
                 title="清除聊天历史"
               >
@@ -1082,7 +1121,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           <div
             className="flex-1 overflow-y-auto px-5 py-6 space-y-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent"
           >
-            {messages.map((msg) => (
+            {messages.filter(msg => !msg.layerNames?.length).map((msg) => (
               <div 
                 key={msg.id} 
                 className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} group/message`}
@@ -1112,7 +1151,16 @@ const Sidebar: React.FC<SidebarProps> = ({
                      )}
                     
                     {/* Thumbnails in Chat */}
-                    {msg.images && msg.images.length > 0 && (
+                    {msg.mode === 'layers' && msg.role === 'user' ? (
+                      <div className="flex min-w-0 items-center gap-3">
+                        {msg.images?.[0] && <img src={normalizeAttachmentSrc(msg.images[0])} alt="分层原图"
+                          loading="lazy" className="h-10 w-10 shrink-0 rounded-md object-contain bg-slate-900/40" />}
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-blue-100">分层</p>
+                          {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                        </div>
+                      </div>
+                    ) : msg.images && msg.images.length > 0 && (
                       <div className="flex flex-wrap gap-3 mb-3 mt-1">
                         {msg.images.map((src, idx) => {
                           // 生成唯一的图片标识符
@@ -1141,7 +1189,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                 className={`w-full h-full object-contain transition-opacity duration-500 ${
                                   isLoaded ? 'opacity-100' : 'opacity-0'
                                 }`}
-                                alt="result"
+                                alt={msg.mode === 'layers' ? '分层合成图' : 'result'}
                                 onLoad={() => {
                                   setLoadedImages(prev => new Set(prev).add(imageKey));
                                   handleMessageMediaLoad();
@@ -1153,10 +1201,11 @@ const Sidebar: React.FC<SidebarProps> = ({
                               />
                               
                               {/* Image Overlay Actions - 只在图片加载完成后显示 */}
-                              {isLoaded && (
+                              {isLoaded && msg.mode !== 'layers' && (
                                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/image:opacity-100 transition-all duration-200 flex flex-col items-center justify-center gap-3 backdrop-blur-[2px]">
                                   <button 
                                     onClick={() => onAddToCanvas(src)}
+                                    disabled={isLayerRunning}
                                     className="w-32 px-4 py-2 bg-blue-600/80 text-white rounded-lg hover:bg-blue-600 hover:text-white transition-all hover:scale-105 shadow-xl border border-blue-500/30 text-sm font-medium whitespace-nowrap"
                                     title="添加到画布"
                                   >
@@ -1164,6 +1213,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                   </button>
                                   <button 
                                     onClick={() => void handleAddToReference(src)}
+                                    disabled={isLayerRunning}
                                     className="w-32 px-4 py-2 bg-purple-600/80 text-white rounded-lg hover:bg-purple-600 hover:text-white transition-all hover:scale-105 shadow-xl border border-purple-500/30 text-sm font-medium whitespace-nowrap"
                                     title="作为参考"
                                   >
@@ -1177,7 +1227,16 @@ const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                     )}
                     
-                    {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                    {(msg.mode !== 'layers' || msg.role !== 'user') && msg.text && (
+                      <p className="whitespace-pre-wrap break-words" role={msg.type === 'system' ? 'status' : undefined}>{msg.text}</p>
+                    )}
+                    {msg.mode === 'layers' && msg.role === 'model' && (msg.layerResult || !!msg.images?.length) && (
+                      <button type="button" onClick={() => onRestoreLayer(msg)} disabled={isLayerRunning || !msg.layerResult}
+                        title={msg.layerResult ? '将分层组件添加到画布' : '此记录缺少可恢复的图层'}
+                        className="mt-3 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-white hover:bg-blue-500 disabled:opacity-50">
+                        <Layers size={15} />添加到画布
+                      </button>
+                    )}
                   </div>
 
                   {/* Edit/Reuse Button */}
@@ -1185,7 +1244,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                     <div className="flex justify-center mt-2">
                       <button
                         type="button"
-                        onClick={() => handleReusePrompt(msg.text, msg.images, msg.operationOptions)}
+                        onClick={() => handleReusePrompt(msg)}
+                        disabled={isLayerRunning}
                         className="inline-flex min-h-10 min-w-[96px] items-center justify-center gap-2 rounded-full border border-blue-400/50 bg-blue-500/15 px-4 py-2 text-xs font-semibold text-blue-200 shadow-lg shadow-blue-950/30 transition-all hover:border-blue-300 hover:bg-blue-500 hover:text-white hover:shadow-blue-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 active:scale-95"
                         title="重新编辑这条消息"
                         aria-label="重新编辑这条消息"
@@ -1207,7 +1267,24 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Input Area */}
           <div className="p-5 bg-slate-950 border-t border-slate-800 z-20">
-            <form onSubmit={handleSubmit} className="relative group/input">
+            <div className="layer-mode-switch" role="group" aria-label="对话模式">
+              {([{ mode: 'normal', label: '普通' }, { mode: 'layers', label: '分层' }] as const).map(({ mode, label }) => (
+                <button key={mode} type="button" aria-pressed={composerMode === mode}
+                  disabled={isLayerRunning || (mode === 'layers' && (isPreparingRequest || isRequestActive))}
+                  onClick={() => {
+                    if (mode === 'layers') closeIntentOptions();
+                    setComposerMode(mode);
+                  }}>{label}</button>
+              ))}
+            </div>
+            <div hidden={composerMode !== 'layers'}>
+              <LayerComposer ai={aiSettings} source={layerSource} onSourceChange={setLayerSource}
+                instructions={layerInstructions} onInstructionsChange={setLayerInstructions}
+                images={images} onSubmit={submitLayer} isRunning={isLayerRunning} onCancel={onCancelLayer}
+                blocked={isRequestActive || isPreparingRequest || isRecognizingIntent} />
+            </div>
+            <form onSubmit={handleSubmit} className={`relative group/input ${composerMode === 'normal' ? '' : 'hidden'}`}
+              hidden={composerMode !== 'normal'}>
           {operation && <div className="mb-2 flex items-center justify-between rounded-md border border-blue-500/20 bg-blue-500/5 px-2 py-1 text-xs text-blue-300"><span>{operationNames[operation]} · 专用约束已启用{!isOpenAI && (operation === 'extract_subject' || operation === 'extract_mid') ? ' · 透明输出取决于模型' : ''}</span><button type="button" onClick={() => setAttachments(items => items.map(({ operation, maskImage, outputSize, ...item }) => item))} aria-label="取消专用操作约束">×</button></div>}
 
               <IntentOptionsPanel
@@ -1249,7 +1326,9 @@ const Sidebar: React.FC<SidebarProps> = ({
                 )}
 
                 <textarea
+                  id="ordinary-chat-prompt"
                   ref={textareaRef}
+                  disabled={isLayerRunning}
                   value={inputValue}
                   onChange={(e) => {
                     setInputValue(e.target.value);
@@ -1267,7 +1346,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   className="w-full bg-transparent p-4 pr-24 text-base text-slate-200 placeholder:text-slate-500 focus:outline-none resize-none min-h-[50px] max-h-[200px] scrollbar-hide leading-normal"
                   rows={resolvedAttachments.length > 0 ? 2 : 3}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       handleSubmit(e);
                     }
@@ -1277,7 +1356,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*" multiple onChange={handleFileSelect} />
                 <div className="composer-footer">
                   {aiSettings && <OperationModels
-                    ai={aiSettings} value={modelSettings} onChange={setModelSettings} disabled={isRequestActive}
+                    ai={aiSettings} value={modelSettings} onChange={setModelSettings} disabled={isRequestActive || isLayerRunning || isPreparingRequest}
                     onUpload={() => fileInputRef.current?.click()}
                     onRecognize={handleRecognizeIntent}
                     canRecognize={!!inputValue.trim() || resolvedAttachments.length > 0}
@@ -1308,7 +1387,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   />}
                     <button
                       type="submit"
-                      disabled={(!inputValue.trim() && resolvedAttachments.length === 0) && !isRequestActive}
+                      disabled={isLayerRunning || isPreparingRequest || ((!inputValue.trim() && resolvedAttachments.length === 0) && !isRequestActive)}
                       onClick={(e) => {
                         // 如果请求正在进行中，点击应该取消请求
                         if (isRequestActive) {

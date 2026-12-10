@@ -1,8 +1,9 @@
 export type AIProvider = "gemini" | "openai";
+export type ModelModality = "image" | "vision" | "layer";
 export interface ModelDefinition {
   modelId: string;
   name: string;
-  modality: "image" | "vision";
+  modality: ModelModality;
   enabled: boolean;
 }
 export interface ProviderConfig {

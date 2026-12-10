@@ -16,7 +16,7 @@ type Settings struct {
 // AISettings AI 服务设置
 type ModelDefinition struct {
 	ModelID  string `json:"modelId"`
-	Modality string `json:"modality"` // image or vision
+	Modality string `json:"modality"` // image, vision or layer
 	Name     string `json:"name"`
 	Enabled  bool   `json:"enabled"`
 }
@@ -25,11 +25,13 @@ type AISettings struct {
 	Providers         []ProviderConfig `json:"providers"`
 	DefaultProviderID string           `json:"defaultProviderId"`
 	// Legacy fields are read only for migration and adapter construction.
-	OpenAIModels []ModelDefinition `json:"openaiModels,omitempty"`
-	Provider     string            `json:"provider,omitempty"`
-	APIKey       string            `json:"apiKey,omitempty"` // 加密存储
-	TextModel    string            `json:"textModel,omitempty"`
-	ImageModel   string            `json:"imageModel,omitempty"`
+	LayerProviderID string            `json:"layerProviderId,omitempty"`
+	LayerModel      string            `json:"layerModel,omitempty"`
+	OpenAIModels    []ModelDefinition `json:"openaiModels,omitempty"`
+	Provider        string            `json:"provider,omitempty"`
+	APIKey          string            `json:"apiKey,omitempty"` // 加密存储
+	TextModel       string            `json:"textModel,omitempty"`
+	ImageModel      string            `json:"imageModel,omitempty"`
 
 	GeminiModels  []ModelDefinition `json:"geminiModels,omitempty"`
 	GeminiBaseURL string            `json:"geminiBaseUrl,omitempty"`
@@ -154,16 +156,21 @@ func NormalizeOpenAISettings(s AISettings) AISettings {
 }
 
 func ValidateModelDefinitions(models []ModelDefinition) error {
-	seen := map[string]bool{}
+	type modelKey struct {
+		id    string
+		layer bool
+	}
+	seen := map[modelKey]bool{}
 	for _, m := range models {
 		if strings.TrimSpace(m.ModelID) == "" || m.ModelID != strings.TrimSpace(m.ModelID) {
 			return fmt.Errorf("模型 ID 不能为空或包含首尾空格")
 		}
-		if seen[m.ModelID] {
+		key := modelKey{id: m.ModelID, layer: m.Modality == "layer"}
+		if seen[key] {
 			return fmt.Errorf("模型 ID 重复: %s", m.ModelID)
 		}
-		seen[m.ModelID] = true
-		if m.Modality != "image" && m.Modality != "vision" {
+		seen[key] = true
+		if m.Modality != "image" && m.Modality != "vision" && m.Modality != "layer" {
 			return fmt.Errorf("无效的模型类别: %s", m.Modality)
 		}
 	}

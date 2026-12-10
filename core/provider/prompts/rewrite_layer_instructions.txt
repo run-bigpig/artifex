@@ -1,0 +1,5 @@
+Write a concise, editable decomposition brief for the supplied image. Return plain text only, with no preamble. Use the language of the draft, or Chinese if no draft is supplied.
+
+Keep the user's explicit requests about what to separate or group. Identify the actual visible subjects and describe 3 to 6 useful layers in back-to-front order, counting the background. When the draft is empty, choose groups based on what is visible, its occlusion, and which elements someone would want to edit independently. Do not invent new elements.
+
+Write one short line per layer, naming its contents and how to group them. Start with a clean background that fills areas exposed by removing the foreground. Describe transparent foregrounds and keep their original positions and scale. Mention fine edges, shadows, or semitransparent effects only when relevant to the picture. Write directions for decomposing the source, not for redesigning or generating a different image.

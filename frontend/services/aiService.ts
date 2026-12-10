@@ -9,7 +9,8 @@
  * API Key 和配置管理由 Go 后端统一处理。
  */
 
-import { GenerateImage, EditMultiImages, RecognizeIntent, CancelAIRequest } from '../wailsjs/go/core/App';
+import { GenerateImage, EditMultiImages, RecognizeIntent, CancelAIRequest, DecomposeImage, RewriteLayerInstructions } from '../wailsjs/go/core/App';
+import type { types } from '../wailsjs/go/models';
 import { IntentOption, ModelSettings, ThinkingLevel, ImageOperationOptions } from '../types';
 
 // ==================== 请求 ID 生成 ====================
@@ -78,6 +79,16 @@ function createCancellableRequest<T>(
 }
 
 // ==================== 类型定义 ====================
+
+export const decomposeImageCancellable = (input: types.LayerDecompositionRequest) => {
+  const requestID = generateRequestID();
+  return createCancellableRequest(() => DecomposeImage(input, requestID), requestID);
+};
+
+export const rewriteLayerInstructionsCancellable = (input: types.LayerDecompositionRequest) => {
+  const requestID = generateRequestID();
+  return createCancellableRequest(() => RewriteLayerInstructions(input, requestID), requestID);
+};
 
 /**
  * 生成图像参数接口（与 Go 后端 GenerateImageParams 对应）

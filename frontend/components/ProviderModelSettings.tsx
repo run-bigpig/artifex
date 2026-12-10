@@ -3,6 +3,7 @@ import { Eye, EyeOff, Plus, Trash2, RefreshCw } from "lucide-react";
 import {
   ProviderConfig,
   ModelDefinition,
+  ModelModality,
   createProvider,
 } from "../types/settings";
 import ToggleSwitch from "./ToggleSwitch";
@@ -19,6 +20,7 @@ const ProviderModelSettings: React.FC<{
   const presets = isGemini
     ? [
         "gemini-3.1-flash-image",
+        "gemini-nano-banana-3",
         "gemini-3-pro-image-preview",
         "gemini-2.5-flash-image",
         "gemini-2.5-flash",
@@ -201,11 +203,12 @@ const ProviderModelSettings: React.FC<{
                 className="ml-auto max-w-44"
                 value={model.modality}
                 onChange={(value) =>
-                  update(i, { modality: value as "image" | "vision" })
+                  update(i, { modality: value as ModelModality })
                 }
                 options={[
                   { value: "image", label: "生图模型" },
                   { value: "vision", label: "多模态模型" },
+                  ...(isGemini ? [{ value: "layer", label: "分层模型" }] : []),
                 ]}
               />
               <button
@@ -224,7 +227,7 @@ const ProviderModelSettings: React.FC<{
               label={`模型 ${i + 1} ID`}
               value={model.modelId}
               placeholder={
-                model.modality === "image"
+                model.modality !== "vision"
                   ? presets[0]
                   : presets[presets.length - 1]
               }
@@ -244,6 +247,8 @@ const ProviderModelSettings: React.FC<{
             <p className="text-[11px] leading-4 text-slate-500">
               {model.modality === "image"
                 ? "生成、参考图、编辑、抠图与扩图。"
+                : model.modality === "layer"
+                  ? "可在分层输入框中选择。"
                 : isGemini
                   ? "图片理解与意图识别；生图任务请选择图片模型。"
                   : "图片理解与意图识别；生图任务请选择生图模型。"}

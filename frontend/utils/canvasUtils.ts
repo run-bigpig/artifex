@@ -90,6 +90,9 @@ export const getPngBlob = (src: string): Promise<Blob> => {
   });
 };
 
+export const copyImageToClipboard = (src: string): Promise<void> =>
+  navigator.clipboard.write([new ClipboardItem({ 'image/png': getPngBlob(src) })]);
+
 /**
  * 创建拖拽预览缩略图（同步版本）
  * 返回 Canvas 元素，可以直接用作 drag image（不需要等待加载）

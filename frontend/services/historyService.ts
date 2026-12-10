@@ -18,7 +18,7 @@ import {
 } from '../wailsjs/go/core/App';
 import { EventsEmit } from '../wailsjs/runtime/runtime';
 import { ChatMessage } from '../types';
-import { CanvasImage, Viewport } from '../types';
+import { CanvasImage, CanvasLayerResult, Viewport } from '../types';
 import { serializationWorker } from './serializationWorker';
 import { activityDebounce } from '../utils/activityDebounce';
 import { toImageRef } from '../utils/imageSource';
@@ -167,7 +167,9 @@ export const clearChatHistory = async (): Promise<void> => {
  * ✅ 注意：此函数只应在应用启动时调用一次
  * @returns 画布数据对象，包含 viewport 和 images
  */
-export const loadCanvasHistory = async (): Promise<{ viewport: Viewport; images: CanvasImage[] }> => {
+export const loadCanvasHistory = async (): Promise<{
+  viewport: Viewport; images: CanvasImage[]; layerResults?: CanvasLayerResult[];
+}> => {
   try {
     const historyJSON = await LoadCanvasHistory();
     if (!historyJSON) {
@@ -182,7 +184,8 @@ export const loadCanvasHistory = async (): Promise<{ viewport: Viewport; images:
       images: (data.images || []).map((img: CanvasImage) => ({
         ...img,
         src: toImageRef(img.src)
-      }))
+      })),
+      layerResults: Array.isArray(data.layerResults) ? data.layerResults as CanvasLayerResult[] : undefined,
     };
     // 初始化快照，避免首次保存时误判为无变化
     lastCanvasHistorySnapshot = JSON.stringify(result);
@@ -196,11 +199,12 @@ export const loadCanvasHistory = async (): Promise<{ viewport: Viewport; images:
 };
 
 // 内部保存函数（实际执行保存操作）
-const _saveCanvasHistoryInternal = (viewport: Viewport, images: CanvasImage[]): void => {
+const _saveCanvasHistoryInternal = (viewport: Viewport, images: CanvasImage[], layerResults: CanvasLayerResult[]): void => {
   const normalizedImages = normalizeCanvasImagesForSave(images);
   const data = {
     viewport,
-    images: normalizedImages
+    images: normalizedImages,
+    layerResults,
   };
   
   // 检测数据是否发生变化
@@ -284,9 +288,9 @@ export const flushChatHistory = (messages: ChatMessage[]): void => {
  * @param viewport 视口状态
  * @param images 画布图像数组
  */
-export const flushCanvasHistory = (viewport: Viewport, images: CanvasImage[]): void => {
+export const flushCanvasHistory = (viewport: Viewport, images: CanvasImage[], layerResults: CanvasLayerResult[]): void => {
   saveCanvasHistory.cancel();
-  _saveCanvasHistoryInternal(viewport, images);
+  _saveCanvasHistoryInternal(viewport, images, layerResults);
 };
 
 /**
@@ -336,8 +340,8 @@ export const saveChatHistorySync = async (messages: ChatMessage[]): Promise<void
  * @param images 画布图像数组
  * @returns Promise，保存完成后 resolve
  */
-export const saveCanvasHistorySync = async (viewport: Viewport, images: CanvasImage[]): Promise<void> => {
-  const data = { viewport, images: normalizeCanvasImagesForSave(images) };
+export const saveCanvasHistorySync = async (viewport: Viewport, images: CanvasImage[], layerResults: CanvasLayerResult[]): Promise<void> => {
+  const data = { viewport, images: normalizeCanvasImagesForSave(images), layerResults };
   
   try {
     const startTime = performance.now();

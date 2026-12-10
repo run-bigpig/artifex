@@ -378,7 +378,6 @@ const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, onRequestRestart }
           {activeTab === 'ai' && (
             <div className="space-y-6">
               <ProviderManager settings={settings.ai} onChange={updateAISettings} />
-
             </div>
           )}
 
