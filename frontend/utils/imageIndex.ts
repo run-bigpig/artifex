@@ -15,6 +15,7 @@ import { CanvasImage } from '../types';
  */
 interface ImageHash {
   id: string;
+  src: string;
   x: number;
   y: number;
   width: number;
@@ -64,11 +65,12 @@ export class ImageIndex {
   }
 
   /**
-   * 创建图片的哈希值（只包含关键字段）
+   * 创建用于比较的图片快照
    */
   private createHash(img: CanvasImage): ImageHash {
     return {
       id: img.id,
+      src: img.src,
       x: img.x,
       y: img.y,
       width: img.width,
@@ -126,7 +128,7 @@ export class ImageIndex {
 
   /**
    * 比较两个索引，返回是否有变化
-   * 只比较关键字段，不比较 base64 src
+   * 比较位置、尺寸和图片来源等可保存属性
    * 
    * @param other 另一个索引
    * @returns 是否有变化
@@ -158,6 +160,7 @@ export class ImageIndex {
       const otherHash = other.idToHash.get(id)!;
 
       if (
+        thisHash.src !== otherHash.src ||
         thisHash.x !== otherHash.x ||
         thisHash.y !== otherHash.y ||
         thisHash.width !== otherHash.width ||
@@ -202,6 +205,7 @@ export class ImageIndex {
         const otherHash = other.idToHash.get(id)!;
 
         if (
+        thisHash.src !== otherHash.src ||
           thisHash.x !== otherHash.x ||
           thisHash.y !== otherHash.y ||
           thisHash.width !== otherHash.width ||

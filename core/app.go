@@ -91,6 +91,11 @@ func (a *App) StoreImage(imageDataURL string) (string, error) {
 	return a.historyService.StoreImage(imageDataURL)
 }
 
+// DenoiseImage saves a cleaned PNG and returns its reference, or "" when unchanged.
+func (a *App) DenoiseImage(source string) (string, error) {
+	return a.fileService.DenoiseImage(source)
+}
+
 // ===== 配置管理服务方法 =====
 
 // SaveSettings 保存设置

@@ -264,8 +264,9 @@ export function useHistoryManager(
     // 去重检查：如果与当前状态相同，跳过记录
     if (enableDedup && currentIndexRef.current >= 0) {
       const currentRecord = historyRef.current[currentIndexRef.current];
-      if (currentRecord && currentRecord.hash === currentHash) {
-        return false;
+      if (currentRecord?.hash === currentHash) {
+        const previousSources = new Map(currentRecord.state.map(image => [image.id, image.src]));
+        if (state.every(image => previousSources.get(image.id) === image.src)) return false;
       }
     }
 

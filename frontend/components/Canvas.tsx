@@ -1,7 +1,7 @@
 import type { ExpandedImage, ObjectRegion } from '../types';
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { CanvasImage, Point, Viewport, CanvasActionType } from '../types';
-import { Trash2, Edit, Upload, Copy, Check, Layers, Scissors, Sparkles, Maximize2 } from 'lucide-react';
+import { Trash2, Edit, Upload, Copy, Check, Layers, Scissors, Sparkles, Maximize2, Eraser, Loader2 } from 'lucide-react';
 import { ExportImage } from '../wailsjs/go/core/App';
 import type { types } from '../wailsjs/go/models';
 import { v4 as uuidv4 } from 'uuid';
@@ -14,6 +14,7 @@ import {
 } from '../utils/canvasUtils';
 import { layerDragType, readDraggedLayer } from '../utils/layerImages';
 import useHistoryManager, { HistoryActionType } from '../hooks/useHistoryManager';
+import useCanvasDenoise from '../hooks/useCanvasDenoise';
 import HistoryPanel from './HistoryPanel';
 import ExpandMode from './ExpandMode';
 import ObjectSelection from './ObjectSelection';
@@ -312,6 +313,13 @@ const Canvas: React.FC<CanvasProps> = ({
   const recordHistory = useCallback((actionType: HistoryActionType, newState: CanvasImage[], detail?: string) => {
     pushHistory(actionType, newState, detail);
   }, [pushHistory]);
+
+  const recordDenoise = useCallback((next: CanvasImage[]) => {
+    recordHistory('edit_image', next, '透明去噪');
+  }, [recordHistory]);
+  const { busyId: denoisingId, feedback: denoiseFeedback, denoise } = useCanvasDenoise({
+    images, setImages, paused: imageTasksBlocked || isDraggingImage || isResizing, onCommit: recordDenoise,
+  });
 
   // ====== 操作前状态暂存（用于移动/调整大小等需要检测变化的操作）======
   // 保存操作开始时的图片状态，用于在操作结束时比较是否真的有变化
@@ -1897,6 +1905,12 @@ const Canvas: React.FC<CanvasProps> = ({
                   className="p-1.5 rounded text-slate-300 hover:bg-blue-600 hover:text-white transition-colors">
                   <Scissors size={14} />
                 </button>
+                <button type="button" title="透明去噪" aria-busy={denoisingId === img.id}
+                  disabled={imageTasksBlocked || denoisingId !== null}
+                  onClick={(e) => { e.stopPropagation(); void denoise(img); }}
+                  className="p-1.5 rounded text-slate-300 hover:bg-blue-600 hover:text-white transition-colors disabled:opacity-50">
+                  {denoisingId === img.id ? <Loader2 size={14} className="animate-spin" /> : <Eraser size={14} />}
+                </button>
                 <button type="button" title="智能分层" disabled={imageTasksBlocked}
                   onClick={(e) => handleActionClick(e, img.id, 'decompose')}
                   className="p-1.5 rounded text-slate-300 hover:bg-blue-600 hover:text-white transition-colors">
@@ -1954,6 +1968,12 @@ const Canvas: React.FC<CanvasProps> = ({
       })}
 
       {children}
+
+      {(denoisingId || denoiseFeedback) && (
+        <div role="status" className="absolute bottom-4 left-4 z-50 pointer-events-none rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 shadow-lg">
+          {denoisingId ? '正在清理透明噪点…' : denoiseFeedback}
+        </div>
+      )}
 
       {/* ✅ 选中计数器 */}
       {selectedImageIds.size > 1 && (

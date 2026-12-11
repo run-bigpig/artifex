@@ -865,8 +865,6 @@ const App: React.FC = () => {
     savedLayerResults.current = layerResults;
 
     // 更新数据快照
-    // 注意：虽然比较时跳过了 src，但快照中仍需要保存 src 的引用
-    // 这样可以检测到图片被替换的情况（虽然比较时不会比较 src 内容）
     prevCanvasDataRef.current = {
       viewport: { ...viewport },
       images: images.map(img => ({ ...img }))
