@@ -59,7 +59,7 @@ func NewGeminiProvider(ctx context.Context, s types.AISettings) (*GeminiProvider
 func (p *GeminiProvider) Name() string { return "gemini" }
 func (p *GeminiProvider) Close() error { p.httpClient.CloseIdleConnections(); return nil }
 func (p *GeminiProvider) GetCapabilities() ProviderCapabilities {
-	return ProviderCapabilities{GenerateImage: true, EditImage: true, ReferenceImage: true, RemoveBackground: true}
+	return ProviderCapabilities{GenerateImage: true, EditImage: true, ReferenceImage: true}
 }
 func (p *GeminiProvider) CheckAvailability(ctx context.Context) (bool, error) {
 	_, err := p.ListModels(ctx)
@@ -118,9 +118,12 @@ func (p *GeminiProvider) GenerateImage(ctx context.Context, params types.Generat
 	if params.SketchImage != "" {
 		prompt += "\nThe first input is a composition sketch: preserve its layout and silhouette. Later inputs are visual references."
 	}
-	return p.generate(ctx, params.Model, prompt, images, params.ImageSize, params.AspectRatio, params.ThinkingLevel, operation)
+	return p.generate(ctx, params.Model, prompt, images, params.ImageSize, params.AspectRatio, params.ThinkingLevel)
 }
 func (p *GeminiProvider) EditMultiImages(ctx context.Context, params types.MultiImageEditParams) (string, error) {
+	if params.Operation == "extract_object" {
+		return p.extractObject(ctx, params)
+	}
 	if len(params.Images) == 0 {
 		return "", fmt.Errorf("至少需要一张输入图片")
 	}
@@ -128,7 +131,7 @@ func (p *GeminiProvider) EditMultiImages(ctx context.Context, params types.Multi
 	if operation == "" {
 		operation = "edit"
 	}
-	if !oneOf(operation, "edit", "reference", "extract_subject", "extract_mid", "extract_bg", "enhance", "expand") {
+	if !oneOf(operation, "edit", "reference", "enhance", "expand") {
 		return "", fmt.Errorf("不支持的编辑操作")
 	}
 	prompt := imageTaskPrompt(operation, params.Prompt, len(params.Images))
@@ -154,7 +157,7 @@ func (p *GeminiProvider) EditMultiImages(ctx context.Context, params types.Multi
 			params.AspectRatio = nearestGeminiRatio(w, h)
 		}
 	}
-	return p.generate(ctx, params.Model, prompt, images, params.ImageSize, params.AspectRatio, params.ThinkingLevel, operation)
+	return p.generate(ctx, params.Model, prompt, images, params.ImageSize, params.AspectRatio, params.ThinkingLevel)
 }
 func geminiThinking(model, level string) *genai.ThinkingConfig {
 	if strings.Contains(model, "gemini-3.1-flash") && strings.Contains(model, "image") {
@@ -167,7 +170,7 @@ func geminiThinking(model, level string) *genai.ThinkingConfig {
 	// Other image models do not expose a documented configurable thinking level.
 	return nil
 }
-func (p *GeminiProvider) generate(ctx context.Context, selection, prompt string, images []string, size, ratio, thinking, operation string) (string, error) {
+func (p *GeminiProvider) generate(ctx context.Context, selection, prompt string, images []string, size, ratio, thinking string) (string, error) {
 	model, err := p.selectModel(selection, "image")
 	if err != nil {
 		return "", err
@@ -206,16 +209,7 @@ func (p *GeminiProvider) generate(ctx context.Context, selection, prompt string,
 	if err != nil {
 		return "", err
 	}
-	result, err := extractImageFromGeminiResponse(response)
-	if err != nil {
-		return "", err
-	}
-	if operation == "extract_subject" || operation == "extract_mid" {
-		if !hasTransparency(result) {
-			return "", fmt.Errorf("Gemini 未返回真实透明背景；请改用支持透明输出的 GPT Image 模型完成抠图")
-		}
-	}
-	return result, nil
+	return extractImageFromGeminiResponse(response)
 }
 func geminiParts(prompt string, images []string) ([]*genai.Part, error) {
 	parts := []*genai.Part{{Text: prompt}}
@@ -309,25 +303,6 @@ func geminiMaskGuide(mask string) (string, error) {
 		return "", err
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(out.Bytes()), nil
-}
-func hasTransparency(src string) bool {
-	data, _, err := decodeImageData(src)
-	if err != nil {
-		return false
-	}
-	im, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return false
-	}
-	for y := im.Bounds().Min.Y; y < im.Bounds().Max.Y; y++ {
-		for x := im.Bounds().Min.X; x < im.Bounds().Max.X; x++ {
-			_, _, _, a := im.At(x, y).RGBA()
-			if a < 65535 {
-				return true
-			}
-		}
-	}
-	return false
 }
 func nearestGeminiRatio(w, h int) string {
 	result := "1:1"

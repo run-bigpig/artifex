@@ -27,11 +27,16 @@ export interface ChatMessage {
 }
 
 export type ComposerMode = 'normal' | 'layers';
-export type CanvasActionType = 'edit' | 'delete' | 'extract_subject' | 'extract_mid' | 'extract_bg' | 'decompose' | 'enhance' | 'expand' | 'generate_expanded';
+export type CanvasActionType = 'edit' | 'delete' | 'extract_object' | 'decompose' | 'enhance' | 'expand' | 'generate_expanded';
 
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface ObjectRegion extends Point {
+  width: number;
+  height: number;
 }
 
 export interface LayerResult {
@@ -53,7 +58,8 @@ export interface ImageOperationOptions {
  provider?: string;
  model?: string;
  imageToolModel?: string;
- operation?: 'edit' | 'reference' | 'extract_subject' | 'extract_mid' | 'extract_bg' | 'enhance' | 'expand';
+ operation?: 'edit' | 'reference' | 'extract_object' | 'enhance' | 'expand';
+ objectRegion?: ObjectRegion;
  maskImage?: string;
  outputSize?: string;
 }

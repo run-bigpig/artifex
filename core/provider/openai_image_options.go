@@ -31,7 +31,7 @@ func setReasoning(req *responses.ResponseNewParams, model, effort string) {
 	}
 }
 
-func (p *OpenAIProvider) imageOptions(model, level, ratio, explicit, operation string, images []string) (imageOptions, error) {
+func (p *OpenAIProvider) imageOptions(model, level, ratio, explicit string, images []string) (imageOptions, error) {
 	o := imageOptions{quality: p.settings.OpenAIImageQuality, background: p.settings.OpenAIImageBackground, format: p.settings.OpenAIImageOutputFormat}
 	if o.quality == "" {
 		o.quality = "auto"
@@ -53,15 +53,6 @@ func (p *OpenAIProvider) imageOptions(model, level, ratio, explicit, operation s
 	}
 	if !oneOf(o.format, "png", "jpeg", "webp") {
 		return o, fmt.Errorf("无效的图片格式")
-	}
-	if operation == "extract_subject" || operation == "extract_mid" {
-		o.background = "transparent"
-		if o.format == "jpeg" {
-			o.format = "png"
-		}
-	}
-	if operation == "extract_bg" {
-		o.background = "opaque"
 	}
 	if o.background == "transparent" && o.format == "jpeg" {
 		return o, fmt.Errorf("透明背景请使用 PNG 或 WebP 格式")

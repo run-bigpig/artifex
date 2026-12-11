@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { CanvasImage, Viewport, CanvasActionType, Attachment, ModelSettings, ExpandedImage, ComposerMode, CanvasLayerResult, Point } from './types';
+import { CanvasImage, Viewport, CanvasActionType, Attachment, ModelSettings, ExpandedImage, ComposerMode, CanvasLayerResult, Point, ObjectRegion } from './types';
 import Canvas from './components/Canvas';
 import Sidebar from './components/Sidebar';
 import { SIDEBAR_WIDTH } from './utils/layout';
@@ -22,6 +22,7 @@ import { useCanvasLayerTasks } from './hooks/useCanvasLayerTasks';
 import { Layers } from 'lucide-react';
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
+const layerCardMargin = 18;
 
 // Helper to get image dimensions from data URLs or image refs
 const loadImageDimensions = (src: string): Promise<{ width: number; height: number }> => {
@@ -348,7 +349,7 @@ const App: React.FC = () => {
             id: generateId(),
             type: 'canvas',
             content: affectedId,
-            operation: action === 'extract_subject' || action === 'extract_mid' || action === 'extract_bg' || action === 'enhance' ? action : 'edit',
+            operation: action === 'enhance' ? 'enhance' : 'edit',
           });
       });
 
@@ -362,7 +363,12 @@ const App: React.FC = () => {
     };
 
     switch (action) {
+      case 'edit':
       case 'decompose': {
+        if (action === 'edit' && composerMode === 'normal') {
+          setupEdit('');
+          break;
+        }
         const source = imageIndex.get(id);
         if (source) {
           setLayerSource(source.src);
@@ -370,22 +376,6 @@ const App: React.FC = () => {
         }
         break;
       }
-      case 'edit':
-        setupEdit('');
-        break;
-
-      case 'extract_subject':
-        setupEdit('抠图：去除背景，只保留主体 (Remove background, keep subject only)');
-        break;
-
-      case 'extract_mid':
-        setupEdit('抠图：提取中景元素，去除前景和背景 (Extract midground elements)');
-        break;
-
-      case 'extract_bg':
-        setupEdit('抠图：去除主体，只保留背景 (Remove subject, keep background only)');
-        break;
-
       case 'enhance':
         setupEdit('变清晰');
         break;
@@ -407,6 +397,13 @@ const App: React.FC = () => {
       default:
         break;
     }
+  };
+
+  const handleSelectObject = (imageId: string, objectRegion: ObjectRegion) => {
+    if (layerTasks.isRunning || !imageIndex.get(imageId)) return;
+    setComposerMode('normal');
+    setAttachments([{ id: generateId(), type: 'canvas', content: imageId, operation: 'extract_object', objectRegion }]);
+    setSidebarInputValue('');
   };
 
   // 处理扩图生成完成
@@ -653,15 +650,16 @@ const App: React.FC = () => {
     const selected = selectedImageId ? imageIndex.get(selectedImageId) : undefined;
     const image = selected && toImageRef(selected.src) === ref ? selected :
       imagesRef.current.find(item => toImageRef(item.src) === ref);
-    const margin = 18;
-    const maxLeft = Math.max(margin, width - layerCardWidth - margin);
+    const cardWidth = layerCardWidth * view.zoom;
+    const preferredCardHeight = 480 * view.zoom;
+    const maxLeft = Math.max(layerCardMargin, width - cardWidth - layerCardMargin);
     const sourceRight = image ? (image.x + image.width) * view.zoom + view.x : width / 2;
     const sourceLeft = image ? image.x * view.zoom + view.x : width / 2;
-    const beside = width - sourceRight >= Math.min(sourceLeft, layerCardWidth + margin)
-      ? sourceRight + margin : sourceLeft - layerCardWidth - margin;
+    const beside = width - sourceRight >= Math.min(sourceLeft, cardWidth + layerCardMargin)
+      ? sourceRight + layerCardMargin : sourceLeft - cardWidth - layerCardMargin;
     const stackOffset = (index % 5) * 24;
-    const maxTop = Math.max(72, height - 480);
-    const left = Math.min(maxLeft, Math.max(margin, beside + stackOffset));
+    const maxTop = Math.max(72, height - preferredCardHeight);
+    const left = Math.min(maxLeft, Math.max(layerCardMargin, beside + stackOffset));
     const preferredTop = image ? image.y * view.zoom + view.y : 106;
     const top = Math.max(72, Math.min(maxTop, preferredTop + stackOffset));
     return { x: (left - view.x) / view.zoom, y: (top - view.y) / view.zoom };
@@ -684,7 +682,7 @@ const App: React.FC = () => {
     const { width } = getCanvasDimensions();
     setViewport(view => ({
       ...view,
-      x: (width - layerCardWidth) / 2 - point.x * view.zoom,
+      x: Math.max(layerCardMargin, (width - layerCardWidth * view.zoom) / 2) - point.x * view.zoom,
       y: 78 - point.y * view.zoom,
     }));
   };
@@ -1058,6 +1056,7 @@ const App: React.FC = () => {
               imageTasksBlocked={layerTasks.isRunning}
               onImportImage={handleImportImage}
               onGenerateExpanded={handleGenerateExpanded}
+              onSelectObject={handleSelectObject}
             >
               {layerResults.map(item => <React.Fragment key={item.id}>
                 <CanvasLayerCard item={item} viewport={viewport}

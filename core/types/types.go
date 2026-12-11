@@ -66,19 +66,28 @@ type GenerateImageParams struct {
 	ThinkingLevel  string `json:"thinkingLevel,omitempty"`  // 思考强度：low、medium、high
 }
 
+// ObjectRegion is a rectangle normalized to the source image.
+type ObjectRegion struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
 // MultiImageEditParams 多图编辑参数
 type MultiImageEditParams struct {
-	Provider       string   `json:"provider,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	ImageToolModel string   `json:"imageToolModel,omitempty"`
-	Operation      string   `json:"operation,omitempty"`
-	MaskImage      string   `json:"maskImage,omitempty"`
-	OutputSize     string   `json:"outputSize,omitempty"`
-	Images         []string `json:"images"`                  // base64 编码的图像数组（支持单图或多图）
-	Prompt         string   `json:"prompt"`                  // 编辑提示词
-	ImageSize      string   `json:"imageSize,omitempty"`     // 图片尺寸，可选值："1K", "2K", "4K"（可选）
-	AspectRatio    string   `json:"aspectRatio,omitempty"`   // 宽高比，可选值："1:1", "16:9", "9:16", "3:4", "4:3"（可选）
-	ThinkingLevel  string   `json:"thinkingLevel,omitempty"` // 思考强度：low、medium、high
+	ObjectRegion   *ObjectRegion `json:"objectRegion,omitempty"`
+	Provider       string        `json:"provider,omitempty"`
+	Model          string        `json:"model,omitempty"`
+	ImageToolModel string        `json:"imageToolModel,omitempty"`
+	Operation      string        `json:"operation,omitempty"`
+	MaskImage      string        `json:"maskImage,omitempty"`
+	OutputSize     string        `json:"outputSize,omitempty"`
+	Images         []string      `json:"images"`                  // base64 编码的图像数组（支持单图或多图）
+	Prompt         string        `json:"prompt"`                  // 编辑提示词
+	ImageSize      string        `json:"imageSize,omitempty"`     // 图片尺寸，可选值："1K", "2K", "4K"（可选）
+	AspectRatio    string        `json:"aspectRatio,omitempty"`   // 宽高比，可选值："1:1", "16:9", "9:16", "3:4", "4:3"（可选）
+	ThinkingLevel  string        `json:"thinkingLevel,omitempty"` // 思考强度：low、medium、high
 }
 
 type IntentRecognitionParams struct {

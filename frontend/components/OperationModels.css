@@ -106,6 +106,10 @@
 .model-dock__upload-trigger {
   right: 44px;
 }
+.layer-toolbar .model-dock__options-trigger {
+  position: relative;
+  inset: auto;
+}
 .model-dock__indicator {
   position: absolute;
   top: 5px;

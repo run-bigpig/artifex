@@ -14,6 +14,7 @@ import { storeImage } from '../services/imageService';
 import ConfirmDialog from './ConfirmDialog';
 import IntentOptionsPanel from './IntentOptionsPanel';
 import OperationModels from './OperationModels';
+import { ObjectRegionOutline } from './ObjectSelection';
 import LayerComposer from './LayerComposer';
 import { SIDEBAR_WIDTH } from '../utils/layout';
 import { errorMessage } from '../utils/errorMessage';
@@ -107,7 +108,11 @@ const Sidebar: React.FC<SidebarProps> = ({
   const supportsThinking = selectedModel && !isOpenAI && /gemini-3\.1-flash.*image/.test(selectedModel.modelId);
   const thinkingLevels: ThinkingLevel[] = ['low', 'high'];
   const operation = attachments[0]?.operation;
-  const operationNames = { edit: '编辑', reference: '参考图', extract_subject: '透明抠图', extract_mid: '提取中景', extract_bg: '保留背景', enhance: '画质修复', expand: '蒙版扩图' };
+  const isObjectExtraction = operation === 'extract_object';
+  const objectRegion = isObjectExtraction ? attachments[0]?.objectRegion : undefined;
+  const supportsObjectExtraction = connection?.type === 'gemini' && connection.enabled &&
+    selectedModel?.enabled && selectedModel.modelId === 'gemini-nano-banana-3';
+  const operationNames = { edit: '编辑', reference: '参考图', extract_object: '提取指定对象', enhance: '画质修复', expand: '蒙版扩图' };
   const [layerInstructions, setLayerInstructions] = useState('');
   
   // 图片加载状态管理（用于骨架屏）
@@ -284,6 +289,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             msg.mode !== prevMsg.mode ||
             msg.layerNames !== prevMsg.layerNames ||
             msg.layerResult !== prevMsg.layerResult ||
+            msg.operationOptions !== prevMsg.operationOptions ||
             msg.text !== prevMsg.text ||
             msg.timestamp !== prevMsg.timestamp
           ) {
@@ -420,7 +426,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (attachments.length > 0) {
       textareaRef.current?.focus();
     }
-  }, [attachments.length]);
+  }, [attachments.length, isObjectExtraction ? attachments[0]?.id : undefined]);
 
   // 当有参考图时，默认设置为保持原图（空字符串）
   // 当没有参考图时，如果 aspectRatio 或 imageSize 是空字符串，重置为默认值
@@ -500,6 +506,18 @@ const Sidebar: React.FC<SidebarProps> = ({
   const resolvedAttachments = attachments
     .map(resolveAttachment)
     .filter((a): a is { id: string, src: string } => a !== null);
+  let objectExtractionError = '';
+  if (isObjectExtraction) {
+    if (!objectRegion || !resolvedAttachments.some(image => image.id === attachments[0]?.id)) {
+      objectExtractionError = '请在画布上重新框选对象';
+    } else if (resolvedAttachments.length !== 1) {
+      objectExtractionError = '提取指定对象只需保留一张原图';
+    } else if (!supportsObjectExtraction) {
+      objectExtractionError = '请在模型下拉中选择 Gemini 的 gemini-nano-banana-3';
+    }
+  }
+  const hasDraft = !!inputValue.trim() || resolvedAttachments.length > 0;
+  const canSubmitDraft = hasDraft && !objectExtractionError;
 
   const intentContextFingerprint = useMemo(
     () => `${inputValue}\u0000${attachments.map((att) => `${att.id}:${att.type}:${att.content}`).join('\u0000')}`,
@@ -706,6 +724,8 @@ const Sidebar: React.FC<SidebarProps> = ({
     setInputValue(text);
     setIntentOptions([]);
     setIntentError('');
+    const savedOperation = operationOptions?.operation;
+    const editOptions = savedOperation && !Object.hasOwn(operationNames, savedOperation) ? undefined : operationOptions;
     if (msgImages && msgImages.length > 0) {
       const recoveredAttachments: Attachment[] = msgImages.map((src, index) => {
         const normalized = toImageRef(src);
@@ -713,7 +733,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           id: Math.random().toString(36).substr(2, 9),
           type: isDataUrl(normalized) ? 'local' : 'url',
           content: normalized,
-          ...(index === 0 ? operationOptions : {}),
+          ...(index === 0 ? editOptions : {}),
         };
       });
       setAttachments(recoveredAttachments);
@@ -745,7 +765,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleRecognizeIntent = async () => {
-    if ((!inputValue.trim() && resolvedAttachments.length === 0) || isRecognizingIntent || isRequestActive || isLayerRunning) return;
+    if (isObjectExtraction || (!inputValue.trim() && resolvedAttachments.length === 0) || isRecognizingIntent || isRequestActive || isLayerRunning) return;
     currentIntentRequestRef.current?.abort();
     const requestVersion = intentRequestVersionRef.current + 1;
     intentRequestVersionRef.current = requestVersion;
@@ -873,7 +893,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       return;
     }
 
-    if (isRequestActive || (!inputValue.trim() && resolvedAttachments.length === 0)) return;
+    if (isRequestActive || !canSubmitDraft) return;
     setIsPreparingRequest(true);
     
     // 防抖：延迟 300ms 执行，防止快速多次点击
@@ -883,6 +903,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       const requestOptions: ImageOperationOptions = {
         provider: activeProvider, model: selectedModel?.modelId,
         operation: attachments[0]?.operation, maskImage: attachments[0]?.maskImage, outputSize: attachments[0]?.outputSize,
+        objectRegion,
       };
       let currentBase64s: string[] = [];
       let currentImageRefs: string[] = [];
@@ -918,7 +939,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         id: loadingId,
         role: 'model',
         type: 'system',
-        text: '正在生成中...',
+        text: isObjectExtraction ? '正在提取对象…' : '正在生成中...',
         timestamp: Date.now()
       }]);
 
@@ -974,7 +995,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         onAddToCanvas(resultImageRef);
         
         // 添加成功消息
-        addMessage('model', '生成完成', 'text', [resultImageRef]);
+        addMessage('model', isObjectExtraction ? '对象提取完成' : '生成完成', 'text', [resultImageRef]);
 
       } catch (err: any) {
         // 检查是否是取消错误
@@ -1227,8 +1248,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                     )}
                     
-                    {(msg.mode !== 'layers' || msg.role !== 'user') && msg.text && (
-                      <p className="whitespace-pre-wrap break-words" role={msg.type === 'system' ? 'status' : undefined}>{msg.text}</p>
+                    {(msg.mode !== 'layers' || msg.role !== 'user') && (msg.text || msg.operationOptions?.operation === 'extract_object') && (
+                      <p className="whitespace-pre-wrap break-words" role={msg.type === 'system' ? 'status' : undefined}>{msg.text || '提取指定对象'}</p>
                     )}
                     {msg.mode === 'layers' && msg.role === 'model' && (msg.layerResult || !!msg.images?.length) && (
                       <button type="button" onClick={() => onRestoreLayer(msg)} disabled={isLayerRunning || !msg.layerResult}
@@ -1285,7 +1306,13 @@ const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <form onSubmit={handleSubmit} className={`relative group/input ${composerMode === 'normal' ? '' : 'hidden'}`}
               hidden={composerMode !== 'normal'}>
-          {operation && <div className="mb-2 flex items-center justify-between rounded-md border border-blue-500/20 bg-blue-500/5 px-2 py-1 text-xs text-blue-300"><span>{operationNames[operation]} · 专用约束已启用{!isOpenAI && (operation === 'extract_subject' || operation === 'extract_mid') ? ' · 透明输出取决于模型' : ''}</span><button type="button" onClick={() => setAttachments(items => items.map(({ operation, maskImage, outputSize, ...item }) => item))} aria-label="取消专用操作约束">×</button></div>}
+          {operation && <div className="mb-2 rounded-md border border-blue-500/20 bg-blue-500/5 px-2 py-1 text-xs text-blue-300">
+            <div className="flex items-center justify-between gap-2">
+              <span>{operationNames[operation]}{isObjectExtraction ? (objectRegion ? ' · 已框选' : '') : ' · 专用约束已启用'}</span>
+              <button type="button" onClick={() => setAttachments(items => items.map(({ operation, maskImage, outputSize, objectRegion, ...item }) => item))} aria-label="取消专用操作约束">×</button>
+            </div>
+            {objectExtractionError && <p role="status" className="mt-1 text-amber-300">{objectExtractionError}</p>}
+          </div>}
 
               <IntentOptionsPanel
                 options={intentOptions}
@@ -1310,8 +1337,13 @@ const Sidebar: React.FC<SidebarProps> = ({
                   <div className="flex items-center gap-3 overflow-x-auto p-3 pr-24 border-b border-white/5 mx-1">
                     {resolvedAttachments.map((img) => (
                       <div key={img.id} className="relative group shrink-0">
-                        <div className="w-14 h-14 rounded-lg overflow-hidden bg-slate-800 border border-slate-700 shadow-sm">
-                          <img src={img.src} alt="Attachment" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
+                        <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800 shadow-sm">
+                          {objectRegion && img.id === attachments[0]?.id ? (
+                            <div className="relative max-h-full max-w-full">
+                              <img src={img.src} alt="抠图原图" className="block max-h-[54px] max-w-full" />
+                              <ObjectRegionOutline region={objectRegion} />
+                            </div>
+                          ) : <img src={img.src} alt="Attachment" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />}
                         </div>
                         <button 
                           type="button"
@@ -1339,7 +1371,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   }}
                   onPaste={handlePaste}
                   placeholder={
-                    resolvedAttachments.length > 0
+                    isObjectExtraction ? '可补充对象描述' : resolvedAttachments.length > 0
                       ? "输入提示词..." 
                       : "输入提示词，或拖拽图片到这里..."
                   }
@@ -1359,7 +1391,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     ai={aiSettings} value={modelSettings} onChange={setModelSettings} disabled={isRequestActive || isLayerRunning || isPreparingRequest}
                     onUpload={() => fileInputRef.current?.click()}
                     onRecognize={handleRecognizeIntent}
-                    canRecognize={!!inputValue.trim() || resolvedAttachments.length > 0}
+                    canRecognize={!isObjectExtraction && hasDraft}
                     recognizing={isRecognizingIntent}
                     configuration={<>
                       <fieldset className="composer-config__field">
@@ -1387,7 +1419,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                   />}
                     <button
                       type="submit"
-                      disabled={isLayerRunning || isPreparingRequest || ((!inputValue.trim() && resolvedAttachments.length === 0) && !isRequestActive)}
+                      disabled={isLayerRunning || isPreparingRequest || (!isRequestActive && !canSubmitDraft)}
                       onClick={(e) => {
                         // 如果请求正在进行中，点击应该取消请求
                         if (isRequestActive) {
@@ -1399,7 +1431,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                         handleSubmit(e);
                       }}
                       className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center
-                        ${(!inputValue.trim() && resolvedAttachments.length === 0) && !isRequestActive
+                        ${!isRequestActive && !canSubmitDraft
                           ? 'bg-slate-800 text-slate-600 cursor-not-allowed' 
                           : isRequestActive
                           ? 'bg-red-600 text-white hover:bg-red-500 shadow-lg shadow-red-600/20 transform hover:scale-105 active:scale-95'

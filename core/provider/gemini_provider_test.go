@@ -88,7 +88,7 @@ func TestGeminiModelSelectionAndIntent(t *testing.T) {
 		t.Fatal("vision model used for image output")
 	}
 }
-func TestGeminiOutpaintGuideAndTransparency(t *testing.T) {
+func TestGeminiOutpaintGuide(t *testing.T) {
 	b64 := fixture(t, false)
 	src := "data:image/png;base64," + b64
 	mask := "data:image/png;base64," + fixture(t, true)
@@ -103,9 +103,6 @@ func TestGeminiOutpaintGuideAndTransparency(t *testing.T) {
 	}, nil)
 	if _, err := p.EditMultiImages(context.Background(), types.MultiImageEditParams{Images: []string{src}, MaskImage: mask, OutputSize: "1536x864", Operation: "expand"}); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := p.EditMultiImages(context.Background(), types.MultiImageEditParams{Images: []string{src}, Operation: "extract_subject"}); err == nil || !strings.Contains(err.Error(), "透明背景") {
-		t.Fatal("opaque output accepted as transparent cutout")
 	}
 }
 

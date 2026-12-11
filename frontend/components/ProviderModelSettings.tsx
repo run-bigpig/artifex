@@ -349,7 +349,7 @@ const ProviderModelSettings: React.FC<{
             )}
           </div>
           <p className="text-xs leading-5 text-slate-500">
-            质量与多模态思考强度分别设置。透明抠图会自动使用支持透明通道的格式。4K
+            质量与多模态思考强度分别设置。透明背景支持 PNG 和 WebP。4K
             按模型像素上限生成，高于 2560×1440 的输出属于实验性分辨率。
           </p>
         </>
@@ -357,8 +357,7 @@ const ProviderModelSettings: React.FC<{
       {isGemini && (
         <p className="text-xs leading-5 text-slate-500">
           Gemini 3.1 Flash Image
-          的思考档位为低（minimal）与高；中档沿用模型默认。扩图使用区域引导图，尺寸取最接近的受支持比例。严格透明抠图建议选择
-          GPT Image。
+          的思考档位为低（minimal）与高，中档沿用模型默认。扩图使用区域引导图，尺寸取最接近的受支持比例。画布框选抠图使用生图模型 gemini-nano-banana-3。
         </p>
       )}
     </div>

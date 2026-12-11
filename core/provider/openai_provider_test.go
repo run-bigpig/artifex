@@ -84,7 +84,7 @@ func TestGPTImageGenerateWireContract(t *testing.T) {
 	}
 }
 
-func TestGPTImageMultipartEditAndCutout(t *testing.T) {
+func TestGPTImageMultipartEditWithTransparentOutput(t *testing.T) {
 	b64 := fixture(t, false)
 	src := "data:image/png;base64," + b64
 	p := testProvider(t, func(w http.ResponseWriter, r *http.Request) {
@@ -113,12 +113,15 @@ func TestGPTImageMultipartEditAndCutout(t *testing.T) {
 		if r.FormValue("response_format") != "" {
 			t.Error("legacy response_format")
 		}
-		if !strings.Contains(r.FormValue("prompt"), "real alpha transparency") {
-			t.Error("cutout constraints missing")
+		if !strings.Contains(r.FormValue("prompt"), "调整两张图片的光照") {
+			t.Error("edit prompt missing")
 		}
 		imageResponse(w, b64)
-	}, func(s *types.AISettings) { s.OpenAIImageOutputFormat = "jpeg" })
-	if _, err := p.EditMultiImages(context.Background(), types.MultiImageEditParams{Images: []string{src, src}, Prompt: "保留主体", Operation: "extract_subject"}); err != nil {
+	}, func(s *types.AISettings) {
+		s.OpenAIImageBackground = "transparent"
+		s.OpenAIImageOutputFormat = "png"
+	})
+	if _, err := p.EditMultiImages(context.Background(), types.MultiImageEditParams{Images: []string{src, src}, Prompt: "调整两张图片的光照", Operation: "edit"}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1,7 +1,7 @@
-import type { ExpandedImage } from '../types';
+import type { ExpandedImage, ObjectRegion } from '../types';
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { CanvasImage, Point, Viewport, CanvasActionType } from '../types';
-import { Trash2, Edit, Upload, Copy, Check, MousePointer2, Scissors, Sparkles, Maximize2 } from 'lucide-react';
+import { Trash2, Edit, Upload, Copy, Check, Layers, Scissors, Sparkles, Maximize2 } from 'lucide-react';
 import { ExportImage } from '../wailsjs/go/core/App';
 import type { types } from '../wailsjs/go/models';
 import { v4 as uuidv4 } from 'uuid';
@@ -16,6 +16,7 @@ import { layerDragType, readDraggedLayer } from '../utils/layerImages';
 import useHistoryManager, { HistoryActionType } from '../hooks/useHistoryManager';
 import HistoryPanel from './HistoryPanel';
 import ExpandMode from './ExpandMode';
+import ObjectSelection from './ObjectSelection';
 
 /**
  * 生成唯一 ID
@@ -35,6 +36,7 @@ interface CanvasProps {
   imageTasksBlocked?: boolean;
   onImportImage: (image: string | types.ImageLayer, x?: number, y?: number) => void;
   onGenerateExpanded?: (imageId: string, expandedImageDataUrl: ExpandedImage) => void;
+  onSelectObject: (imageId: string, region: ObjectRegion) => void;
 }
 
 type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br';
@@ -50,7 +52,8 @@ const Canvas: React.FC<CanvasProps> = ({
   onAction,
   imageTasksBlocked = false,
   onImportImage,
-  onGenerateExpanded
+  onGenerateExpanded,
+  onSelectObject,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -353,14 +356,6 @@ const Canvas: React.FC<CanvasProps> = ({
     prevImagesLengthRef.current = images.length;
   }, [images, isHistoryInitialized, initializeHistory, pushHistory]);
   
-  // Dropdown state for the active menu
-  const [showExtractMenu, setShowExtractMenu] = useState(false);
-
-  // Reset dropdown when selection changes
-  useEffect(() => {
-    setShowExtractMenu(false);
-  }, [selectedImageId]);
-
   // ✅ 性能优化：提取 zIndex 更新逻辑为独立函数，可在拖动时立即同步调用
   // ✅ 支持批量更新多个图片的 zIndex
   const updateSelectedImageZIndex = useCallback((targetIds: Set<string>, sync: boolean = false) => {
@@ -441,6 +436,11 @@ const Canvas: React.FC<CanvasProps> = ({
 
   // 扩图模式状态：只需要记录当前正在扩图的图片 ID
   const [expandingImageId, setExpandingImageId] = useState<string | null>(null);
+  const [objectImageId, setObjectImageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (imageTasksBlocked || (objectImageId && selectedImageId !== objectImageId)) setObjectImageId(null);
+  }, [imageTasksBlocked, objectImageId, selectedImageId]);
 
   // ✅ 性能优化：使用索引加速查找
   const imageIndex = useMemo(() => new ImageIndex(images), [images]);
@@ -452,7 +452,6 @@ const Canvas: React.FC<CanvasProps> = ({
       .filter(img => selectedImageIds.has(img.id) || expandingImageId === img.id)
       .map(img => ({
         img,
-        isSelected: selectedImageIds.has(img.id),
         showMenu: selectedImageIds.has(img.id) && img.id === selectedImageId,
         isExpanding: expandingImageId === img.id,
         screenX: viewport.x + img.x * viewport.zoom,
@@ -623,6 +622,13 @@ const Canvas: React.FC<CanvasProps> = ({
    * 支持删除、复制、粘贴、复制、撤销、重做等操作
    */
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (objectImageId) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setObjectImageId(null);
+      }
+      return;
+    }
     // Esc: 优先退出扩图模式，否则清空所有选中
     if (e.key === 'Escape') {
       if (expandingImageId) {
@@ -719,7 +725,7 @@ const Canvas: React.FC<CanvasProps> = ({
         }
       }
     }
-  }, [selectedImageId, selectedImageIds, imageIndex, handleCopyImage, setImages, handleUndo, handleRedo, recordHistory, updateSelectedIds, images]);
+  }, [objectImageId, expandingImageId, selectedImageId, selectedImageIds, imageIndex, handleCopyImage, setImages, handleUndo, handleRedo, recordHistory, updateSelectedIds, images]);
 
   // --- Wheel Zoom (Photoshop-style) ---
   // 最大缩放比例：6400%
@@ -756,7 +762,9 @@ const Canvas: React.FC<CanvasProps> = ({
    */
   const handleWheel = useCallback((e: WheelEvent) => {
     const container = containerRef.current;
-    if (!container || isLayerCardTarget(e.target)) return;
+    const target = e.target instanceof Element ? e.target : null;
+    const layerList = target?.closest('.canvas-layer-list');
+    if (!container || target?.closest('.canvas-layer-locate') || (layerList && layerList.scrollHeight > layerList.clientHeight)) return;
 
     e.preventDefault();
     
@@ -965,6 +973,7 @@ const Canvas: React.FC<CanvasProps> = ({
   const handleMouseDown = (e: React.MouseEvent, imageId?: string) => {
     // Explicitly focus container to ensure keyboard shortcuts and paste events work
     containerRef.current?.focus();
+    if (objectImageId) setObjectImageId(null);
 
     // 2. Image Click
     if (imageId) {
@@ -1112,7 +1121,6 @@ const Canvas: React.FC<CanvasProps> = ({
         setDragStart({ x: e.clientX, y: e.clientY });
         // ✅ 点击空白处：清空所有选中（使用 updateSelectedIds 保持同步）
         updateSelectedIds(new Set());
-        setShowExtractMenu(false);
         // 退出扩图模式
         if (expandingImageId) {
           setExpandingImageId(null);
@@ -1519,6 +1527,13 @@ const Canvas: React.FC<CanvasProps> = ({
   const handleActionClick = (e: React.MouseEvent, id: string, action: CanvasActionType) => {
     e.stopPropagation();
     if (imageTasksBlocked && action !== 'delete') return;
+    if (action === 'extract_object') {
+      setExpandingImageId(null);
+      setObjectImageId(id);
+      containerRef.current?.focus();
+      return;
+    }
+    setObjectImageId(null);
     
     // 处理扩图相关动作
     if (action === 'expand') {
@@ -1540,9 +1555,6 @@ const Canvas: React.FC<CanvasProps> = ({
     }
     
     onAction(id, action);
-    if (action.startsWith('extract') || action === 'decompose') {
-      setShowExtractMenu(false);
-    }
   };
 
   /**
@@ -1684,8 +1696,6 @@ const Canvas: React.FC<CanvasProps> = ({
         {images.map((img) => {
           const isSelected = selectedImageIds.has(img.id);
           const showMenu = isSelected && img.id === primarySelectedId;
-          const isExpanding = expandingImageId === img.id;
-
           // ✅ 框选过程中临时高亮检测
           const isTempHighlighted = (() => {
             if (!isBoxSelecting) return false;
@@ -1750,7 +1760,7 @@ const Canvas: React.FC<CanvasProps> = ({
                   : 'none',
               }}
               onMouseDown={(e) => handleMouseDown(e, img.id)}
-              draggable={true}
+              draggable={objectImageId !== img.id}
               onDragStart={(e) => handleImageDragStart(e, img)}
               onDragEnd={handleImageDragEnd}
             >
@@ -1776,7 +1786,8 @@ const Canvas: React.FC<CanvasProps> = ({
 
       {/* Floating UI Elements (不受缩放影响) */}
       {/* ✅ 性能优化：使用预计算的 floatingUIData，避免遍历所有图片 */}
-      {floatingUIData.map(({ img, isSelected, showMenu, isExpanding, screenX, screenY, screenWidth, screenHeight }) => {
+      {floatingUIData.map(({ img, showMenu, isExpanding, screenX, screenY, screenWidth, screenHeight }) => {
+        const isLocatingObject = objectImageId === img.id;
         return (
           <React.Fragment key={`ui-${img.id}`}>
             {/* 扩图模式：使用 ExpandMode 组件 */}
@@ -1796,8 +1807,19 @@ const Canvas: React.FC<CanvasProps> = ({
               />
             )}
 
-            {/* Resize Handles - 4 Corners (仅在非扩图模式显示) */}
-            {!isExpanding && (
+            {isLocatingObject && <ObjectSelection
+              bounds={{ x: screenX, y: screenY, width: screenWidth, height: screenHeight }}
+              onConfirm={region => {
+                onSelectObject(img.id, region);
+                setObjectImageId(null);
+              }}
+              onCancel={() => {
+                setObjectImageId(null);
+                containerRef.current?.focus();
+              }}
+            />}
+
+            {!isExpanding && !objectImageId && (
               <>
                 {/* Top Left */}
                 <div 
@@ -1850,8 +1872,8 @@ const Canvas: React.FC<CanvasProps> = ({
               </>
             )}
 
-            {/* Action Menu (Only for primary selection, hidden in expand mode) */}
-            {showMenu && !isExpanding && (
+            {/* Action Menu */}
+            {showMenu && !isExpanding && !objectImageId && (
               <div 
                 className="absolute flex gap-1 bg-slate-800/90 backdrop-blur rounded-lg p-1.5 shadow-xl border border-slate-700 pointer-events-auto z-50 items-center"
                 style={{
@@ -1870,47 +1892,16 @@ const Canvas: React.FC<CanvasProps> = ({
                   <Edit size={14} />
                 </button>
 
-                {/* Extract / Scissors Menu */}
-                <div className="relative">
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); setShowExtractMenu(!showExtractMenu); }}
-                    disabled={imageTasksBlocked}
-                    className={`p-1.5 rounded transition-colors ${showExtractMenu ? 'bg-blue-600 text-white' : 'hover:bg-blue-600 text-slate-300 hover:text-white'}`}
-                    title="抠图 / 提取"
-                  >
-                    <Scissors size={14} />
-                  </button>
-                  
-                  {showExtractMenu && !imageTasksBlocked && (
-                    <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-32 bg-slate-800 border border-slate-700 shadow-xl rounded-lg overflow-hidden flex flex-col z-[60]">
-                      <button 
-                        onClick={(e) => handleActionClick(e, img.id, 'extract_subject')}
-                        className="px-3 py-2 text-xs text-left text-slate-300 hover:bg-blue-600 hover:text-white transition-colors border-b border-slate-700"
-                      >
-                        保留主体
-                      </button>
-                      <button 
-                        onClick={(e) => handleActionClick(e, img.id, 'extract_mid')}
-                        className="px-3 py-2 text-xs text-left text-slate-300 hover:bg-blue-600 hover:text-white transition-colors border-b border-slate-700"
-                      >
-                        保留中景
-                      </button>
-                      <button 
-                        onClick={(e) => handleActionClick(e, img.id, 'extract_bg')}
-                        className="px-3 py-2 text-xs text-left text-slate-300 hover:bg-blue-600 hover:text-white transition-colors"
-                      >
-                        保留背景
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleActionClick(e, img.id, 'decompose')}
-                        className="px-3 py-2 text-xs text-left text-slate-300 hover:bg-blue-600 hover:text-white transition-colors border-t border-slate-700"
-                      >
-                        智能分层
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <button type="button" title="抠图：提取指定对象" disabled={imageTasksBlocked}
+                  onClick={(e) => handleActionClick(e, img.id, 'extract_object')}
+                  className="p-1.5 rounded text-slate-300 hover:bg-blue-600 hover:text-white transition-colors">
+                  <Scissors size={14} />
+                </button>
+                <button type="button" title="智能分层" disabled={imageTasksBlocked}
+                  onClick={(e) => handleActionClick(e, img.id, 'decompose')}
+                  className="p-1.5 rounded text-slate-300 hover:bg-blue-600 hover:text-white transition-colors">
+                  <Layers size={14} />
+                </button>
 
                 <button 
                   onClick={(e) => handleActionClick(e, img.id, 'enhance')}

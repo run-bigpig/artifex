@@ -3,7 +3,7 @@ import { Check, ChevronDown, Download, Eye, EyeOff, Layers, Plus, X } from 'luci
 import type { CanvasLayerResult, Point, Viewport } from '../types';
 import type { types } from '../wailsjs/go/models';
 import { ExportImageLayers } from '../wailsjs/go/core/App';
-import { copyImageToClipboard } from '../utils/canvasUtils';
+import { copyImageToClipboard, worldToScreen } from '../utils/canvasUtils';
 import { normalizeImageSrc } from '../utils/imageSource';
 import { layerDragType } from '../utils/layerImages';
 import './LayerDecomposition.css';
@@ -98,8 +98,8 @@ function LayerPreview({ item, hidden, selected, mode, onModeChange }: {
   </section>;
 }
 
-function useCardDrag(viewport: Viewport, onMove: (offset: Point) => void) {
-  const anchor = useRef<{ x: number; y: number; zoom: number; pointerId: number } | null>(null);
+function useCardDrag(zoom: number, onMove: (offset: Point) => void) {
+  const anchor = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const [delta, setDelta] = useState({ x: 0, y: 0 });
   const reset = () => { anchor.current = null; setDelta({ x: 0, y: 0 }); };
   return {
@@ -109,7 +109,7 @@ function useCardDrag(viewport: Viewport, onMove: (offset: Point) => void) {
         if (e.button !== 0 || anchor.current) return;
         if (!(e.target instanceof Element) || !e.target.closest('.canvas-layer-handle')) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        anchor.current = { x: e.clientX, y: e.clientY, zoom: viewport.zoom, pointerId: e.pointerId };
+        anchor.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
       },
       onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
         const start = anchor.current;
@@ -118,8 +118,8 @@ function useCardDrag(viewport: Viewport, onMove: (offset: Point) => void) {
       onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
         const start = anchor.current;
         if (start?.pointerId !== e.pointerId) return;
-        const x = (e.clientX - start.x) / start.zoom;
-        const y = (e.clientY - start.y) / start.zoom;
+        const x = (e.clientX - start.x) / zoom;
+        const y = (e.clientY - start.y) / zoom;
         if (x || y) onMove({ x, y });
         reset();
       },
@@ -158,10 +158,9 @@ function useLayerPreview(layers: ImageLayer[]) {
   return { selected, setSelected, hidden, mode, setMode, feedback, exporting, toggle, save };
 }
 
-function placed(point: Point, view: Viewport, delta: Point = { x: 0, y: 0 }) {
-  const x = view.x + point.x * view.zoom + delta.x;
-  const y = view.y + point.y * view.zoom + delta.y;
-  return { width: layerCardWidth, transform: `translate3d(${x}px,${y}px,0)` };
+function placed(point: Point, view: Viewport, delta: Point) {
+  const { x, y } = worldToScreen(point.x, point.y, view);
+  return { width: layerCardWidth, transform: `translate3d(${x + delta.x}px,${y + delta.y}px,0) scale(${view.zoom})` };
 }
 
 function stopCanvasEvent(e: React.SyntheticEvent) {
@@ -174,7 +173,7 @@ export function CanvasLayerCard({ item, viewport, onMove, children }: {
   onMove: (position: Point) => void;
   children: React.ReactNode;
 }) {
-  const { delta, drag } = useCardDrag(viewport, d => onMove({ x: item.x + d.x, y: item.y + d.y }));
+  const { delta, drag } = useCardDrag(viewport.zoom, d => onMove({ x: item.x + d.x, y: item.y + d.y }));
   return <article className="canvas-layer-card" data-layer-card
     aria-label="画布分层结果" style={placed(item, viewport, delta)}
     onMouseDown={stopCanvasEvent} onKeyDown={stopCanvasEvent} {...drag}>

@@ -192,12 +192,6 @@ func (a *App) EditMultiImages(paramsJSON string, requestID string) (string, erro
 	return a.aiService.EditMultiImages(paramsJSON, requestID)
 }
 
-// RemoveBackground 移除背景
-// requestID: 请求 ID，用于管理 context 和取消请求
-func (a *App) RemoveBackground(imageData string, requestID string) (string, error) {
-	return a.aiService.RemoveBackground(imageData, requestID)
-}
-
 // RecognizeIntent 根据当前文本和参考图为模糊输入生成候选意图
 func (a *App) RecognizeIntent(paramsJSON string, requestID string) (string, error) {
 	return a.aiService.RecognizeIntent(paramsJSON, requestID)

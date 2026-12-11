@@ -365,6 +365,9 @@ func (h *HistoryService) saveChatHistorySync(chatHistoryJSON string) error {
 	}
 
 	for i := range messages {
+		if opts := messages[i].OperationOptions; opts != nil && opts.Operation != "extract_object" {
+			messages[i].OperationOptions = nil
+		}
 		if err := h.storeChatMessageImages(&messages[i]); err != nil {
 			return fmt.Errorf("failed to save image for message %s: %w", messages[i].ID, err)
 		}
@@ -533,15 +536,23 @@ type ChatHistory struct {
 
 // ChatRecord 单条聊天记录
 type ChatRecord struct {
-	LayerResult *ChatLayerResult `json:"layerResult,omitempty"`
-	Mode        string           `json:"mode,omitempty"`
-	LayerNames  []string         `json:"layerNames,omitempty"`
-	ID          string           `json:"id"`
-	Role        string           `json:"role"` // "user" 或 "model"
-	Type        string           `json:"type"` // "text", "system", "error"
-	Text        string           `json:"text"`
-	Images      []string         `json:"images,omitempty"` // image refs (images/{hash}.{ext})
-	Timestamp   int64            `json:"timestamp"`
+	OperationOptions *ChatObjectOperation `json:"operationOptions,omitempty"`
+	LayerResult      *ChatLayerResult     `json:"layerResult,omitempty"`
+	Mode             string               `json:"mode,omitempty"`
+	LayerNames       []string             `json:"layerNames,omitempty"`
+	ID               string               `json:"id"`
+	Role             string               `json:"role"` // "user" 或 "model"
+	Type             string               `json:"type"` // "text", "system", "error"
+	Text             string               `json:"text"`
+	Images           []string             `json:"images,omitempty"` // image refs (images/{hash}.{ext})
+	Timestamp        int64                `json:"timestamp"`
+}
+
+type ChatObjectOperation struct {
+	Operation    string              `json:"operation"`
+	Provider     string              `json:"provider,omitempty"`
+	Model        string              `json:"model,omitempty"`
+	ObjectRegion *types.ObjectRegion `json:"objectRegion,omitempty"`
 }
 
 type ChatLayerResult struct {

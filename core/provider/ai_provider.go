@@ -15,8 +15,6 @@ const (
 	FeatureGenerateImage AIFeature = "generateImage"
 	// FeatureEditImage 图像编辑功能
 	FeatureEditImage AIFeature = "editImage"
-	// FeatureRemoveBackground 背景移除功能
-	FeatureRemoveBackground AIFeature = "removeBackground"
 	// FeatureReferenceImage 参考图像功能
 	FeatureReferenceImage AIFeature = "referenceImage"
 )
@@ -30,8 +28,6 @@ type ProviderCapabilities struct {
 	GenerateImage bool `json:"generateImage"`
 	// EditImage 是否支持图像编辑
 	EditImage bool `json:"editImage"`
-	// RemoveBackground 是否支持背景移除
-	RemoveBackground bool `json:"removeBackground"`
 	// ReferenceImage 是否支持参考图像
 	ReferenceImage bool `json:"referenceImage"`
 }
@@ -43,8 +39,6 @@ func (c ProviderCapabilities) IsSupported(feature AIFeature) bool {
 		return c.GenerateImage
 	case FeatureEditImage:
 		return c.EditImage
-	case FeatureRemoveBackground:
-		return c.RemoveBackground
 	case FeatureReferenceImage:
 		return c.ReferenceImage
 	default:

@@ -311,43 +311,6 @@ func (a *AIService) EditMultiImages(paramsJSON string, requestID string) (string
 	return a.storeImageResult(result)
 }
 
-// RemoveBackground 移除背景
-// requestID: 请求 ID，用于管理 context 和取消请求
-func (a *AIService) RemoveBackground(imageData string, requestID string) (string, error) {
-	reqCtx, err := a.contextManager.CreateRequestContext(requestID)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request context: %w", err)
-	}
-	defer a.contextManager.CleanupRequest(requestID)
-
-	aiProvider, err := a.getCurrentProvider()
-	if err != nil {
-		return "", err
-	}
-
-	caps := aiProvider.GetCapabilities()
-	if !caps.RemoveBackground {
-		return "", fmt.Errorf("aiProvider %s does not support background removal", aiProvider.Name())
-	}
-
-	normalized, err := a.normalizeImageInput(imageData)
-	if err != nil {
-		return "", err
-	}
-
-	multiParams := types.MultiImageEditParams{
-		Operation: "extract_subject",
-		Images:    []string{normalized},
-		Prompt:    "Remove the background from this image. Keep the main subject intact with high quality. Return the image with transparent background.",
-	}
-
-	result, err := aiProvider.EditMultiImages(reqCtx, multiParams)
-	if err != nil {
-		return "", err
-	}
-	return a.storeImageResult(result)
-}
-
 func (a *AIService) RecognizeIntent(paramsJSON string, requestID string) (string, error) {
 	var params types.IntentRecognitionParams
 	if err := json.Unmarshal([]byte(paramsJSON), &params); err != nil {

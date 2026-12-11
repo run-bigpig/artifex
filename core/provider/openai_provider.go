@@ -56,7 +56,7 @@ func isLegacyImage(model string) bool {
 	return strings.Contains(strings.ToLower(model), "dall-e") || strings.Contains(strings.ToLower(model), "dalle")
 }
 func (p *OpenAIProvider) GetCapabilities() ProviderCapabilities {
-	return ProviderCapabilities{GenerateImage: true, EditImage: true, RemoveBackground: true, ReferenceImage: true}
+	return ProviderCapabilities{GenerateImage: true, EditImage: true, ReferenceImage: true}
 }
 
 // Model discovery verifies the configured connection and model visibility without
@@ -87,10 +87,13 @@ func (p *OpenAIProvider) GenerateImage(ctx context.Context, params types.Generat
 	if params.SketchImage != "" {
 		prompt += "\nThe first input is a composition sketch. Preserve its layout and silhouette; use subsequent images only as visual references unless explicitly requested otherwise."
 	}
-	return p.runImage(ctx, prompt, images, "", params.ImageSize, params.AspectRatio, "", params.ThinkingLevel, operation)
+	return p.runImage(ctx, prompt, images, "", params.ImageSize, params.AspectRatio, "", params.ThinkingLevel)
 }
 
 func (p *OpenAIProvider) EditMultiImages(ctx context.Context, params types.MultiImageEditParams) (string, error) {
+	if params.Operation == "extract_object" {
+		return "", fmt.Errorf("提取指定对象需要 Gemini 的 gemini-nano-banana-3 模型")
+	}
 	selected, err := p.forImageModel(params.Model, params.ImageToolModel)
 	if err != nil {
 		return "", err
@@ -107,17 +110,17 @@ func (p *OpenAIProvider) EditMultiImages(ctx context.Context, params types.Multi
 		operation = "edit"
 	}
 	switch operation {
-	case "edit", "reference", "extract_subject", "extract_mid", "extract_bg", "enhance", "expand":
+	case "edit", "reference", "enhance", "expand":
 	default:
 		return "", fmt.Errorf("不支持的图片操作: %s", operation)
 	}
 	if operation == "expand" && params.MaskImage == "" {
 		return "", fmt.Errorf("扩图需要区域蒙版，请重新选择扩图区域")
 	}
-	return p.runImage(ctx, imageTaskPrompt(operation, params.Prompt, len(params.Images)), params.Images, params.MaskImage, params.ImageSize, params.AspectRatio, params.OutputSize, params.ThinkingLevel, operation)
+	return p.runImage(ctx, imageTaskPrompt(operation, params.Prompt, len(params.Images)), params.Images, params.MaskImage, params.ImageSize, params.AspectRatio, params.OutputSize, params.ThinkingLevel)
 }
 
-func (p *OpenAIProvider) runImage(ctx context.Context, prompt string, images []string, mask, level, ratio, size, thinking, operation string) (string, error) {
+func (p *OpenAIProvider) runImage(ctx context.Context, prompt string, images []string, mask, level, ratio, size, thinking string) (string, error) {
 	if len(images) > 16 {
 		return "", fmt.Errorf("一次最多支持 16 张输入图片")
 	}
@@ -138,7 +141,7 @@ func (p *OpenAIProvider) runImage(ctx context.Context, prompt string, images []s
 			return "", fmt.Errorf("图片工具模型须使用 GPT Image，当前为 %s", imageModel)
 		}
 	}
-	opts, err := p.imageOptions(imageModel, level, ratio, size, operation, images)
+	opts, err := p.imageOptions(imageModel, level, ratio, size, images)
 	if err != nil {
 		return "", err
 	}
