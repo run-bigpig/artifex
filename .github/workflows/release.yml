@@ -25,10 +25,6 @@ jobs:
             runner_os: macOS
             arch: amd64
             wails_platform: darwin/amd64
-          - os: macos-latest
-            runner_os: macOS
-            arch: arm64
-            wails_platform: darwin/arm64
 
     steps:
       - name: Checkout code
@@ -194,12 +190,6 @@ jobs:
           name: artifex-macos-amd64
           path: artifacts/macos-amd64
 
-      - name: Download macOS arm64 artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: artifex-macos-arm64
-          path: artifacts/macos-arm64
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -208,7 +198,6 @@ jobs:
             artifacts/windows-amd64/**
             artifacts/linux-amd64/**
             artifacts/macos-amd64/**
-            artifacts/macos-arm64/**
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
