@@ -111,12 +111,11 @@ func validateLayer(blob *genai.Blob, index int) (image.Point, error) {
 	if err != nil {
 		return image.Point{}, fmt.Errorf("第 %d 层无法解码: %w", index+1, err)
 	}
-	opaque := pixels.(interface{ Opaque() bool }).Opaque()
-	if index == 0 && !opaque {
-		return image.Point{}, fmt.Errorf("背景图层含有透明区域")
-	}
-	if index > 0 && (opaque || !hasCutout(pixels)) {
-		return image.Point{}, fmt.Errorf("第 %d 层缺少可用的透明前景", index+1)
+	if index > 0 {
+		opaque := pixels.(interface{ Opaque() bool }).Opaque()
+		if opaque || !hasCutout(pixels) {
+			return image.Point{}, fmt.Errorf("第 %d 层缺少可用的透明前景", index+1)
+		}
 	}
 	return image.Pt(cfg.Width, cfg.Height), nil
 }

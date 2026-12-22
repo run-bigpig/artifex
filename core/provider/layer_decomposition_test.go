@@ -162,6 +162,35 @@ func TestRejectIncompleteOrUnusableLayers(t *testing.T) {
 	}
 }
 
+func TestLayerDecompositionPreservesBackgroundAlpha(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pixel color.NRGBA
+	}{
+		{"partially transparent background", color.NRGBA{R: 120, A: 128}},
+		{"empty background", color.NRGBA{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts := layerFixtures(t)
+			background := image.NewNRGBA(image.Rect(0, 0, 4, 3))
+			background.SetNRGBA(1, 1, tc.pixel)
+			var data bytes.Buffer
+			if err := png.Encode(&data, background); err != nil {
+				t.Fatal(err)
+			}
+			parts[1].InlineData = &genai.Blob{MIMEType: "image/png", Data: data.Bytes()}
+			response := &genai.GenerateContentResponse{Candidates: []*genai.Candidate{{Content: &genai.Content{Parts: parts}}}}
+			layers, err := readDecomposedLayers(t.Context(), response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(layers) != 3 || layers[0].Name != "背景" || layers[0].MIMEType != "image/png" || !bytes.Equal(layers[0].Data, data.Bytes()) {
+				t.Fatal("expected the original transparent PNG as the bottom layer")
+			}
+		})
+	}
+}
+
 func TestLayerDecompositionRequiresModel(t *testing.T) {
 	p := GeminiProvider{settings: types.AISettings{ImageModel: "ordinary-image-model"}}
 	if _, err := p.DecomposeImage(t.Context(), types.LayerDecompositionRequest{Width: 4, Height: 3}, ""); err == nil {
