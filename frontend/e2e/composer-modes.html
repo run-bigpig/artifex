@@ -310,8 +310,22 @@
     if (button('检查分层')) throw Error('对话中仍有旧的分层结果入口');
     button('原图').click();
     await wait(() => document.querySelector('.canvas-layer-preview img[alt="分层原图"]'));
-    await wait(() => button('用此层继续编辑')).then(() => button('用此层继续编辑').click());
-    await wait(() => input()?.value === '普通草稿' && document.querySelector('img[alt="Attachment"]'));
+    if (button('用此层继续编辑')) throw Error('分层卡片底部仍有继续编辑按钮');
+    for (const row of layerCard().querySelectorAll('.layer-row')) {
+      const actions = Array.from(row.querySelectorAll('button')).slice(-3).map(el => el.title);
+      if (actions.join(',') !== '加入画布,编辑图层,智能分层') throw Error('图层操作顺序不正确');
+    }
+    const editBackground = layerCard().querySelector('button[aria-label="编辑「背景」"]');
+    const splitBackground = layerCard().querySelector('button[aria-label="对「背景」分层"]');
+    const backgroundSource = editBackground.closest('.layer-row').querySelector('img').getAttribute('src');
+    button('普通').click();
+    await wait(() => input()?.value === '普通草稿');
+    splitBackground.click();
+    await wait(() => document.querySelector('.layer-source img')?.getAttribute('src') === backgroundSource);
+    if (input()?.value !== '保留透明边缘' || splits.length !== 3) throw Error('行内分层应填入对应图层并保留草稿');
+    editBackground.click();
+    await wait(() => input()?.value === '普通草稿' &&
+      document.querySelector('img[alt="Attachment"]')?.getAttribute('src') === backgroundSource);
     button('发送请求').click();
     await wait(() => calls.includes('edit'));
     const rewrite = ['rewrite', '', 'ordinary', 'openai-vision'];

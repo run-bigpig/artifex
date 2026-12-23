@@ -61,7 +61,7 @@
 .layer-composer textarea:focus { outline: none; }
 .layer-composer textarea::placeholder { color: #8797ad; }
 
-.layer-toolbar, .canvas-layer-card header, .canvas-layer-card footer {
+.layer-toolbar, .canvas-layer-card header {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -84,8 +84,8 @@
   opacity: .45;
   cursor: default;
 }
-.layer-composer .layer-primary, .canvas-layer-card .layer-primary { color: #fff; background: #2563eb; }
-.layer-composer .layer-primary:hover:enabled, .canvas-layer-card .layer-primary:hover:enabled { background: #1d4ed8; }
+.layer-composer .layer-primary { color: #fff; background: #2563eb; }
+.layer-composer .layer-primary:hover:enabled { background: #1d4ed8; }
 .layer-composer .layer-primary:disabled { background: #334155; }
 .layer-composer .layer-primary[aria-busy="true"] { color: #bfdbfe; opacity: 1; }
 .layer-mode-switch button:focus-visible, :is(.layer-toolbar, .layer-source, .layer-suggestion-actions) > button:focus-visible,
@@ -127,7 +127,6 @@
 }
 .canvas-layer-card:focus-within { z-index: 67; border-color: #6389bf; }
 .canvas-layer-card header { justify-content: space-between; border-bottom: 1px solid #29364c; }
-.canvas-layer-card footer { justify-content: flex-end; border-top: 1px solid #29364c; }
 .canvas-layer-handle {
   display: flex;
   flex: 1;

@@ -1,5 +1,5 @@
 import React, { useId, useRef, useState } from 'react';
-import { Check, ChevronDown, Download, Eye, EyeOff, Layers, Plus, X } from 'lucide-react';
+import { Check, ChevronDown, Download, Edit, Eye, EyeOff, Layers, Plus, X } from 'lucide-react';
 import type { CanvasLayerResult, Point, Viewport } from '../types';
 import type { types } from '../wailsjs/go/models';
 import { ExportImageLayers } from '../wailsjs/go/core/App';
@@ -12,13 +12,16 @@ export const layerCardWidth = 344;
 type PreviewMode = 'original' | 'composite' | 'solo';
 type ImageLayer = types.ImageLayer;
 
-function LayerRows({ layers, selected, hidden, onSelect, onToggle, onAdd }: {
+function LayerRows({ layers, selected, hidden, onSelect, onToggle, onAdd, onEdit, onDecompose, imageTasksBlocked }: {
   layers: ImageLayer[];
   selected: number;
   hidden: Set<number>;
   onSelect: (index: number) => void;
   onToggle: (index: number) => void;
   onAdd: (layer: ImageLayer) => Promise<boolean>;
+  onEdit: (layer: ImageLayer) => void;
+  onDecompose: (layer: ImageLayer) => void;
+  imageTasksBlocked: boolean;
 }) {
   const [added, setAdded] = useState<Set<number>>(new Set());
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
@@ -65,6 +68,14 @@ function LayerRows({ layers, selected, hidden, onSelect, onToggle, onAdd }: {
         <button type="button" onClick={() => void add(index)} aria-label={`将${layer.name}加入画布`}
           title="加入画布" disabled={added.has(index)}>
           {added.has(index) ? <Check size={15} /> : <Plus size={15} />}
+        </button>
+        <button type="button" onClick={() => onEdit(layer)} aria-label={`编辑「${layer.name}」`}
+          title="编辑图层" disabled={imageTasksBlocked}>
+          <Edit size={15} />
+        </button>
+        <button type="button" onClick={() => onDecompose(layer)} aria-label={`对「${layer.name}」分层`}
+          title="智能分层" disabled={imageTasksBlocked}>
+          <Layers size={15} />
         </button>
       </div>
     )).reverse()}
@@ -162,14 +173,15 @@ function stopCanvasEvent(e: React.SyntheticEvent) {
   e.stopPropagation();
 }
 
-export function CanvasLayerCard({ item, viewport, onMove, onRemove, onAdd, onContinue, continueDisabled }: {
+export function CanvasLayerCard({ item, viewport, onMove, onRemove, onAdd, onEdit, onDecompose, imageTasksBlocked }: {
   item: CanvasLayerResult;
   viewport: Viewport;
   onMove: (position: Point) => void;
   onRemove: () => void;
   onAdd: (layer: ImageLayer) => Promise<boolean>;
-  onContinue: (layer: ImageLayer) => void;
-  continueDisabled: boolean;
+  onEdit: (layer: ImageLayer) => void;
+  onDecompose: (layer: ImageLayer) => void;
+  imageTasksBlocked: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
   const contentId = useId();
@@ -200,11 +212,7 @@ export function CanvasLayerCard({ item, viewport, onMove, onRemove, onAdd, onCon
     <div id={contentId} hidden={!expanded}>
       <LayerPreview item={item} hidden={preview.hidden} selected={preview.selected} mode={preview.mode} onModeChange={preview.setMode} />
       <LayerRows layers={item.layers} selected={preview.selected} hidden={preview.hidden} onSelect={preview.setSelected}
-        onToggle={preview.toggle} onAdd={onAdd} />
-      <footer>
-        <button type="button" className="layer-primary" disabled={continueDisabled}
-          onClick={() => onContinue(item.layers[preview.selected])}>用此层继续编辑</button>
-      </footer>
+        onToggle={preview.toggle} onAdd={onAdd} onEdit={onEdit} onDecompose={onDecompose} imageTasksBlocked={imageTasksBlocked} />
       {preview.feedback && <p className="layer-feedback" role="status">{preview.feedback}</p>}
     </div>
   </article>;

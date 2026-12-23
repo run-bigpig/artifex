@@ -334,6 +334,12 @@ const App: React.FC = () => {
     return { width: constrainedWidth, height: constrainedHeight };
   };
 
+  const openLayerComposer = (source: string) => {
+    if (layerTasks.isRunning) return;
+    setLayerSource(source);
+    setComposerMode('layers');
+  };
+
   // Handle actions triggered from the Canvas (Floating Menu)
   const handleCanvasAction = (id: string, action: CanvasActionType) => {
     if (layerTasks.isRunning && action !== 'delete') return;
@@ -370,10 +376,7 @@ const App: React.FC = () => {
           break;
         }
         const source = imageIndex.get(id);
-        if (source) {
-          setLayerSource(source.src);
-          setComposerMode('layers');
-        }
+        if (source) openLayerComposer(source.src);
         break;
       }
       case 'enhance':
@@ -670,7 +673,7 @@ const App: React.FC = () => {
     return layerTasks.start(input, position);
   };
 
-  const handleContinueLayer = (layer: types.ImageLayer) => {
+  const handleEditLayer = (layer: types.ImageLayer) => {
     if (layerTasks.isRunning) return;
     setAttachments([{ id: generateId(), type: 'url', content: layer.src }]);
     setComposerMode('normal');
@@ -1059,7 +1062,8 @@ const App: React.FC = () => {
               {layerResults.map(item => <React.Fragment key={item.id}>
                 <CanvasLayerCard item={item} viewport={viewport}
                   onMove={position => layerTasks.move(item.id, position)} onRemove={() => layerTasks.remove(item.id)}
-                  onAdd={handleImportImage} onContinue={handleContinueLayer} continueDisabled={layerTasks.isRunning} />
+                  onAdd={handleImportImage} onEdit={handleEditLayer} onDecompose={layer => openLayerComposer(layer.src)}
+                  imageTasksBlocked={layerTasks.isRunning} />
               </React.Fragment>)}
               {lastLayerResult && <button type="button" data-layer-card className="canvas-layer-locate"
                 onMouseDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
