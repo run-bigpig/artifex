@@ -107,6 +107,29 @@
     await new Promise(resolve => requestAnimationFrame(resolve));
     if (!hasMoved()) throw Error('缩放后拖拽图层卡片应保留位置');
   };
+  const verifyCardCollapse = async card => {
+    const header = card.querySelector('header');
+    const toggle = header.querySelector('button[aria-expanded]');
+    const content = document.getElementById(toggle.getAttribute('aria-controls'));
+    const expandedWidth = card.offsetWidth;
+    const original = Array.from(content.querySelectorAll('button')).find(el => el.textContent === '原图');
+    original.click();
+    await wait(() => content.querySelector('img[alt="分层原图"]'));
+
+    toggle.click();
+    await wait(() => toggle.getAttribute('aria-expanded') === 'false');
+    if (!content.hidden || card.offsetHeight > header.offsetHeight + 2 || card.offsetWidth >= expandedWidth / 2 ||
+      header.querySelectorAll('button').length !== 1 || !toggle.textContent.includes('分层 · 2 层')) {
+      throw Error('折叠后分层卡片应只显示紧凑标题');
+    }
+    await verifyCardZoomAndDrag(card);
+
+    toggle.click();
+    await wait(() => toggle.getAttribute('aria-expanded') === 'true' && !content.hidden);
+    if (card.offsetWidth !== expandedWidth || !content.querySelector('img[alt="分层原图"]')) {
+      throw Error('展开后应恢复卡片宽度和之前的预览');
+    }
+  };
   const chooseLayer = async name => {
     const trigger = document.querySelector('button[aria-label^="选择分层模型，"]');
     trigger.click();
@@ -280,6 +303,7 @@
     ]);
     await wait(() => layerCard() && document.querySelector('img[alt="分层合成图"]')?.naturalWidth === 2);
     await verifyCardZoomAndDrag(layerCard());
+    await verifyCardCollapse(layerCard());
     const layerMessage = chatText('分层成功').closest('[class~="group/message"]');
     await verifyLayerHistory(layerMessage);
     await verifyLayerActions(layerCard());

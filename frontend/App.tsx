@@ -17,7 +17,7 @@ import { activityDetector } from './services/activityDetector';
 import SaveProgressOverlay from './components/SaveProgressOverlay';
 import { Quit } from './wailsjs/runtime/runtime';
 import type { types } from './wailsjs/go/models';
-import { CanvasLayerCard, CanvasLayerResultContent, layerCardWidth } from './components/CanvasLayerCard';
+import { CanvasLayerCard, layerCardWidth } from './components/CanvasLayerCard';
 import { useCanvasLayerTasks } from './hooks/useCanvasLayerTasks';
 import { Layers } from 'lucide-react';
 
@@ -1058,10 +1058,8 @@ const App: React.FC = () => {
             >
               {layerResults.map(item => <React.Fragment key={item.id}>
                 <CanvasLayerCard item={item} viewport={viewport}
-                  onMove={position => layerTasks.move(item.id, position)}>
-                  <CanvasLayerResultContent item={item} onRemove={() => layerTasks.remove(item.id)}
-                    onAdd={handleImportImage} onContinue={handleContinueLayer} continueDisabled={layerTasks.isRunning} />
-                </CanvasLayerCard>
+                  onMove={position => layerTasks.move(item.id, position)} onRemove={() => layerTasks.remove(item.id)}
+                  onAdd={handleImportImage} onContinue={handleContinueLayer} continueDisabled={layerTasks.isRunning} />
               </React.Fragment>)}
               {lastLayerResult && <button type="button" data-layer-card className="canvas-layer-locate"
                 onMouseDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}

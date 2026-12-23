@@ -142,7 +142,11 @@
 }
 .canvas-layer-handle:active { cursor: grabbing; }
 .canvas-layer-handle svg { color: #8cb7fc; }
-.canvas-layer-card header button svg.is-open { transform: rotate(180deg); }
+.canvas-layer-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.canvas-layer-card[data-collapsed] { border-radius: 9px; }
+.canvas-layer-card[data-collapsed] header { gap: 0; padding: 3px 5px; border-bottom: 0; }
+.canvas-layer-card[data-collapsed] .canvas-layer-handle { flex: none; justify-content: center; width: 28px; }
+.canvas-layer-card[data-collapsed] .canvas-layer-toggle { white-space: nowrap; color: inherit; }
 
 .canvas-layer-preview {
   position: relative;
