@@ -142,10 +142,28 @@
 .canvas-layer-handle:active { cursor: grabbing; }
 .canvas-layer-handle svg { color: #8cb7fc; }
 .canvas-layer-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.canvas-layer-card[data-collapsed] { border-radius: 9px; }
-.canvas-layer-card[data-collapsed] header { gap: 0; padding: 3px 5px; border-bottom: 0; }
-.canvas-layer-card[data-collapsed] .canvas-layer-handle { flex: none; justify-content: center; width: 28px; }
-.canvas-layer-card[data-collapsed] .canvas-layer-toggle { white-space: nowrap; color: inherit; }
+.canvas-layer-card[data-collapsed] { box-sizing: border-box; border-radius: 8px; background: rgba(24, 24, 27, .94); }
+.canvas-layer-card[data-collapsed] header { min-height: 32px; gap: 0; padding: 0 6px; border-bottom: 1px solid #29364c; }
+.canvas-layer-card[data-collapsed] .canvas-layer-handle { min-height: 32px; gap: 7px; padding: 0; }
+.canvas-layer-card[data-collapsed] .canvas-layer-handle strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-layer-card[data-collapsed] .canvas-layer-toggle { flex: none; width: 24px; min-height: 24px; padding: 2px; color: #b9c8db; }
+
+.canvas-layer-collapsed-preview {
+  box-sizing: border-box;
+  height: 112px;
+  padding: 6px;
+  background: repeating-conic-gradient(#18181b 0% 25%, #222226 0% 50%) 0 / 8px 8px;
+}
+.canvas-layer-collapsed-preview img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 4px;
+  object-fit: contain;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25);
+}
 
 .canvas-layer-preview {
   position: relative;

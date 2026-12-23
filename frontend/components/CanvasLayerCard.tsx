@@ -189,18 +189,18 @@ export function CanvasLayerCard({ item, viewport, onMove, onRemove, onAdd, onEdi
   const { delta, drag } = useCardDrag(viewport.zoom, d => onMove({ x: item.x + d.x, y: item.y + d.y }));
   const { x, y } = worldToScreen(item.x, item.y, viewport);
   const title = `分层 · ${item.layers.length} 层`;
+  const collapsedPreview = item.source || item.layers.at(-1)?.src || '';
 
   return <article className="canvas-layer-card" data-layer-card data-collapsed={!expanded || undefined}
     aria-label="画布分层结果" style={{
-      width: expanded ? layerCardWidth : 'max-content',
+      width: expanded ? layerCardWidth : 192,
       transform: `translate3d(${x + delta.x}px,${y + delta.y}px,0) scale(${viewport.zoom})`,
     }} onMouseDown={stopCanvasEvent} onKeyDown={stopCanvasEvent} {...drag}>
     <header>
-      <div className="canvas-layer-handle"><Layers size={16} aria-hidden="true" />{expanded && <strong>{title}</strong>}</div>
+      <div className="canvas-layer-handle"><Layers size={16} aria-hidden="true" /><strong>{title}</strong></div>
       <button type="button" className="canvas-layer-toggle" aria-expanded={expanded} aria-controls={contentId}
-        aria-label={expanded ? '折叠分层组件' : undefined} title={expanded ? '折叠分层组件' : '展开分层组件'}
+        aria-label={expanded ? '折叠分层组件' : '展开分层组件'} title={expanded ? '折叠分层组件' : '展开分层组件'}
         onClick={() => setExpanded(open => !open)}>
-        {!expanded && <strong>{title}</strong>}
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       {expanded && <>
@@ -209,6 +209,9 @@ export function CanvasLayerCard({ item, viewport, onMove, onRemove, onAdd, onEdi
         <button type="button" onClick={onRemove} aria-label="移除分层组件" title="移除分层组件"><X size={16} /></button>
       </>}
     </header>
+    {!expanded && <div className="canvas-layer-collapsed-preview">
+      {collapsedPreview && <img src={normalizeImageSrc(collapsedPreview)} alt="分层缩略图" loading="lazy" decoding="async" draggable={false} />}
+    </div>}
     <div id={contentId} hidden={!expanded}>
       <LayerPreview item={item} hidden={preview.hidden} selected={preview.selected} mode={preview.mode} onModeChange={preview.setMode} />
       <LayerRows layers={item.layers} selected={preview.selected} hidden={preview.hidden} onSelect={preview.setSelected}

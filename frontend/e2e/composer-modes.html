@@ -118,11 +118,18 @@
 
     toggle.click();
     await wait(() => toggle.getAttribute('aria-expanded') === 'false');
-    if (!content.hidden || card.offsetHeight > header.offsetHeight + 2 || card.offsetWidth >= expandedWidth / 2 ||
-      header.querySelectorAll('button').length !== 1 || !toggle.textContent.includes('分层 · 2 层')) {
-      throw Error('折叠后分层卡片应只显示紧凑标题');
+    const collapsedThumb = card.querySelector('.canvas-layer-collapsed-preview img[alt="分层缩略图"]');
+    if (!content.hidden || !collapsedThumb || card.offsetHeight < 140 || card.offsetHeight > 170 ||
+      card.offsetWidth !== 192 || header.querySelector('.canvas-layer-handle strong')?.textContent !== '分层 · 2 层' ||
+      header.querySelectorAll('button').length !== 1) {
+      throw Error('折叠后分层卡片应显示标题和垂直缩略图');
+    }
+    if (collapsedThumb.src !== content.querySelector('img[alt="分层原图"]').src ||
+      getComputedStyle(collapsedThumb).objectFit !== 'contain') {
+      throw Error('折叠缩略图应完整显示原图');
     }
     await verifyCardZoomAndDrag(card);
+    if (toggle.getAttribute('aria-expanded') !== 'false') throw Error('拖拽标题不应展开分层卡片');
 
     toggle.click();
     await wait(() => toggle.getAttribute('aria-expanded') === 'true' && !content.hidden);
